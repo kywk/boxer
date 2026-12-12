@@ -121,7 +121,7 @@ func (s *server) publish(w http.ResponseWriter, r request) error {
 	if err != nil {
 		return err
 	}
-	plan, err := d.compile(r.flow, job.Revision, s.gateway)
+	plan, bindings, err := s.compileCatalog(tx, r.workspace, r.flow, job.Revision, d, body.Source)
 	if err != nil {
 		return err
 	}
@@ -135,6 +135,13 @@ func (s *server) publish(w http.ResponseWriter, r request) error {
 	_, err = tx.ExecContext(ctx, `INSERT INTO revisions(workspace,flow,revision,source,snapshot,plan,hash) VALUES ($1,$2,$3,$4,$5,$6,$7)`, r.workspace, r.flow, job.Revision, body.Source, string(snapshot), plan, hash)
 	if err != nil {
 		return err
+	}
+	for id, b := range bindings {
+		_, err = tx.ExecContext(ctx, `INSERT INTO catalog_dependencies(workspace,flow,revision,operation,provider,grant_id,credential_ref)
+ VALUES ($1,$2,$3,$4,$5,$6,$7)`, r.workspace, r.flow, job.Revision, id, b.Provider, b.Grant, b.CredentialRef)
+		if err != nil {
+			return err
+		}
 	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO deployments(workspace,flow,revision,previous,actor,idem,request_hash)
  VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id,status`, r.workspace, r.flow, job.Revision, active, r.actor, key, fingerprint).Scan(&job.ID, &job.Status)

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
 import { request, root, type Workspace, type Flow, type Draft, type Service } from './api'
+import Catalog from './Catalog.vue'
 import Designer from './Designer.vue'
 import './managed.css'
 
@@ -17,6 +18,7 @@ const etag = ref('')
 const busy = ref(false)
 const error = ref('')
 const creating = ref(false)
+const catalogOpen = ref(false)
 const form = ref({ name: 'Overview', trigger: { method: 'GET', host: 'api.example.test', path: '/customers/{id}/overview' } })
 const dev = import.meta.env.DEV
 
@@ -29,6 +31,7 @@ async function run(action: () => Promise<void>) {
 }
 
 async function list() {
+  catalogOpen.value = false
   selected.value = undefined
   draft.value = undefined
   creating.value = false
@@ -77,10 +80,12 @@ onMounted(() => run(list))
       <p class="eyebrow">WORKSPACE / {{ workspace?.name }}</p>
       <div class="row">
         <h1 class="grow">聚合端點</h1>
+        <button v-if="workspace" :disabled="busy" :aria-expanded="catalogOpen" @click="catalogOpen = !catalogOpen">服務目錄</button>
         <button v-if="canEdit" class="primary" :disabled="busy" @click="creating = true">＋ 新建端點</button>
       </div>
       <p v-if="busy" role="status">正在載入…</p>
       <div v-else-if="error" class="warning" role="alert">{{ error }} <button @click="run(list)">重新載入</button></div>
+      <Catalog v-if="catalogOpen && workspace" :key="base" :base="base" :admin="workspace.role === 'Admin'" />
       <form v-if="creating" class="card stack" @submit.prevent="run(create)">
         <h2>建立草稿</h2>
         <label>端點名稱<input v-model.trim="form.name" required /></label>
@@ -101,7 +106,7 @@ onMounted(() => run(list))
       </div>
       <div v-else-if="!busy && !error && !creating" class="card empty">
         <h2>{{ workspace ? '尚無聚合端點' : '沒有可用的工作區' }}</h2>
-        <p v-if="canEdit">新建端點後，可串接兩個服務並模擬回應。首次發布才會建立路由。</p>
+        <p v-if="canEdit">新建端點後，可編排 1 至 30 個服務節點並模擬回應。首次發布才會建立路由。</p>
       </div>
     </section>
     <Designer v-else-if="draft && workspace" :base="base" :flow="selected" :initial="draft" :etag="etag"

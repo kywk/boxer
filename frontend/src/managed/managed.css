@@ -81,3 +81,17 @@
   .managed .home label.grow, .managed .tools .grow { flex-basis: 66%; }
   .managed .bar { gap: 8px; }
 }
+.managed textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 10px;
+  border: 1px solid #bacbd9;
+  border-radius: 8px;
+  font: 13px/1.5 monospace;
+  color: var(--ink);
+}
+.managed fieldset.card { min-width: 0; }
+.managed .card summary { color: var(--accent); font-weight: 600; }
+.managed .card details[open] summary { margin-bottom: 12px; }
+.managed .stage span { min-width: 0; }
+.managed .stage :is(strong, code) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

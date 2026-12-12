@@ -83,13 +83,23 @@ func (s *server) runOne(ctx context.Context) error {
 	if err = json.Unmarshal(snapshot, &d); err != nil {
 		return err
 	}
-	plan, err := d.compile(j.Flow, j.Revision, s.gateway)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	plan, _, err := s.compileCatalog(tx, in.Workspace, j.Flow, j.Revision, d, &j.Revision)
+	var issue problem
+	if err != nil && !errors.As(err, &issue) {
+		return err
+	}
 	if !allowed || in.Workspace != "demo" || j.actor == "local:demo" && !s.dev || err != nil || plan != in.Plan || contracts.PlanHash(plan) != in.PlanHash {
 		// A resumed job may already have changed Kong. Keep it blocking.
 		status := "FAILED"
 		if j.attempt > 1 {
 			status = "UNKNOWN"
 		}
+		tx.Rollback()
 		return s.finish(ctx, j, kongadmin.Result{Status: status})
 	}
 	in.Method, in.Host, in.Path = d.Trigger.Method, d.Trigger.Host, d.Trigger.Path
@@ -99,6 +109,7 @@ func (s *server) runOne(ctx context.Context) error {
 	if err != nil || out.RouteID == "" || out.PluginID == "" || (out.Status != "ACTIVE" && out.Status != "PARTIAL") {
 		out.Status = "UNKNOWN"
 	}
+	tx.Rollback()
 	return s.finish(ctx, j, out)
 }
 

@@ -1,6 +1,6 @@
 local validate = require "kong.plugins.boxer.plan"
 local runtime = require "kong.plugins.boxer.runtime"
-local Boxer = { VERSION = "0.2.0", PRIORITY = 10 }
+local Boxer = { VERSION = "0.3.0", PRIORITY = 10 }
 
 function Boxer:access(conf)
   local route = kong.router.get_route()
@@ -13,7 +13,7 @@ function Boxer:access(conf)
   end
 
   local body = plan.response.body
-  if plan.target then
+  if #plan.steps > 0 then
     local success, result, status, code = pcall(runtime.execute, plan)
     if not success then
       return kong.response.exit(500, { code = "BOXER_INTERNAL", requestId = request_id })

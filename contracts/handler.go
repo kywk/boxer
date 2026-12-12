@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -30,20 +31,37 @@ func NewHandler(input Plan) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	needsID := false
+	for _, step := range p.Steps {
+		needsID = needsID || strings.Contains(step.URL, "{id}")
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		w.Header().Set("Content-Type", "application/json")
 		body := p.Response.Body
 		if len(p.Steps) > 0 {
-			id, ok := customerID(r)
-			if !ok {
+			var id string
+			if needsID {
+				var ok bool
+				id, ok = pathID(r)
+				if !ok {
+					failure(w, 400, "BOXER_INVALID_INPUT")
+					return
+				}
+			}
+			if r.Method != "GET" {
 				failure(w, 400, "BOXER_INVALID_INPUT")
 				return
 			}
+			headers, err := authorize(p, r)
+			if err != nil {
+				failure(w, 500, "BOXER_INVALID_CONFIG")
+				return
+			}
 			outputs := make(map[string]json.RawMessage)
-			for _, step := range p.Steps {
-				data, err := fetch(ctx, strings.Replace(step.URL, "{id}", id, 1))
+			for i, step := range p.Steps {
+				data, err := fetch(ctx, strings.Replace(step.URL, "{id}", id, 1), headers[i])
 				if err != nil {
 					var timeout net.Error
 					if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout() {
@@ -77,13 +95,20 @@ func NewHandler(input Plan) (http.Handler, error) {
 	}), nil
 }
 
-func customerID(r *http.Request) (string, bool) {
-	parts := strings.Split(r.URL.EscapedPath(), "/")
-	if r.Method != "GET" || len(parts) != 4 || parts[0] != "" || parts[1] != "customers" || parts[3] != "overview" {
-		return "", false
+func pathID(r *http.Request) (string, bool) {
+	id := r.PathValue("id")
+	if id == "" {
+		parts := strings.Split(r.URL.EscapedPath(), "/")
+		if len(parts) != 4 || parts[0] != "" || parts[1] != "customers" || parts[3] != "overview" {
+			return "", false
+		}
+		var err error
+		id, err = url.PathUnescape(parts[2])
+		if err != nil {
+			return "", false
+		}
 	}
-	id, err := url.PathUnescape(parts[2])
-	if err != nil || len(id) == 0 || len(id) > 256 || !utf8.ValidString(id) || id == "." || id == ".." || strings.ContainsAny(id, "/%\\") {
+	if len(id) == 0 || len(id) > 256 || !utf8.ValidString(id) || id == "." || id == ".." || strings.ContainsAny(id, "/%\\") {
 		return "", false
 	}
 	const digits = "0123456789ABCDEF"
@@ -104,10 +129,13 @@ func customerID(r *http.Request) (string, bool) {
 	return b.String(), true
 }
 
-func fetch(ctx context.Context, target string) (json.RawMessage, error) {
+func fetch(ctx context.Context, target string, headers http.Header) (json.RawMessage, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, err
+	}
+	if headers != nil {
+		req.Header = headers
 	}
 	res, err := gatewayClient.Do(req)
 	if err != nil {
@@ -134,18 +162,41 @@ func mapResponse(p Plan, outputs map[string]json.RawMessage) json.RawMessage {
 	fields, _ := p.mapping()
 	result := make(map[string]json.RawMessage)
 	size := 0
+	// Decode each referenced object once, even for shared deep paths.
+	decoded := map[string]any{}
 	for key, ref := range fields {
-		if ref == "$policies.items" && outputs[ref] == nil {
-			var obj map[string]json.RawMessage
-			if json.Unmarshal(outputs["$policies"], &obj) != nil {
+		parts := strings.Split(ref, ".")
+		name := parts[0]
+		value := outputs[name]
+		if len(parts) > 1 {
+			node, ok := decoded[name]
+			if !ok {
+				dec := json.NewDecoder(bytes.NewReader(value))
+				dec.UseNumber()
+				if dec.Decode(&node) != nil {
+					return nil
+				}
+				decoded[name] = node
+			}
+			for _, part := range parts[1:] {
+				obj, _ := node.(map[string]any)
+				node, ok = obj[part]
+				if !ok {
+					return nil
+				}
+			}
+			var err error
+			value, err = json.Marshal(node)
+			if err != nil {
 				return nil
 			}
-			outputs[ref] = obj["items"]
 		}
-		value := outputs[ref]
 		size += len(value)
 		if value == nil || size > 2*maxBody {
 			return nil
+		}
+		if p.Response.Body[0] == '"' {
+			return value
 		}
 		result[key] = value
 	}

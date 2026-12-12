@@ -75,7 +75,7 @@ func (a admin) call(ctx context.Context, method, path string, body, out any) err
 
 // Rebuild pagination locally. Kong's next URL must never receive credentials.
 func list[T any](ctx context.Context, a admin, path string) ([]T, error) {
-	var all []T
+	all := []T{}
 	query := "?size=100"
 	seen := map[string]bool{}
 	for {

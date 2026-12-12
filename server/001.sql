@@ -41,3 +41,62 @@ CREATE TABLE IF NOT EXISTS deployment_events (
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     FOREIGN KEY (workspace,deployment) REFERENCES deployments
 );
+
+CREATE TABLE IF NOT EXISTS catalog_services (
+    workspace text REFERENCES workspaces, id text, name text NOT NULL,
+    mode text NOT NULL CHECK (mode IN ('gateway','direct')),
+    root text NOT NULL, credential_ref text NOT NULL,
+    PRIMARY KEY (workspace,id)
+);
+CREATE TABLE IF NOT EXISTS catalog_operations (
+    workspace text, service text NOT NULL, id text, path text NOT NULL,
+    fields jsonb NOT NULL DEFAULT '[]',
+    PRIMARY KEY (workspace,id), UNIQUE (workspace,service,path),
+    FOREIGN KEY (workspace,service) REFERENCES catalog_services
+);
+CREATE TABLE IF NOT EXISTS catalog_grants (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    provider text NOT NULL, operation text NOT NULL, consumer text NOT NULL REFERENCES workspaces,
+    status text NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','REVOKING','REVOKED')),
+    created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+    revoked_by text, requested_at timestamptz,
+    CHECK (provider <> consumer),
+    FOREIGN KEY (provider,operation) REFERENCES catalog_operations
+);
+CREATE UNIQUE INDEX IF NOT EXISTS catalog_shared_name ON catalog_grants(consumer,operation)
+    WHERE status <> 'REVOKED';
+CREATE TABLE IF NOT EXISTS catalog_dependencies (
+    workspace text, flow uuid, revision bigint, operation text,
+    provider text NOT NULL, grant_id uuid REFERENCES catalog_grants, credential_ref text NOT NULL,
+    PRIMARY KEY (workspace,flow,revision,operation),
+    FOREIGN KEY (workspace,flow,revision) REFERENCES revisions,
+    FOREIGN KEY (provider,operation) REFERENCES catalog_operations
+);
+CREATE INDEX IF NOT EXISTS catalog_grant_usage ON catalog_dependencies(grant_id);
+CREATE INDEX IF NOT EXISTS catalog_operation_usage ON catalog_dependencies(provider,operation);
+CREATE INDEX IF NOT EXISTS catalog_profile_usage ON catalog_dependencies(credential_ref);
+
+-- Seed both upgraded D2 installations and demo workspaces created after migration.
+CREATE OR REPLACE FUNCTION catalog_seed_demo() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO catalog_services VALUES ('demo','customers','Customers','gateway','','') ON CONFLICT DO NOTHING;
+    INSERT INTO catalog_operations(workspace,service,id,path) VALUES
+        ('demo','customers','customer','/customers/{id}'),
+        ('demo','customers','policies','/customers/{id}/policies') ON CONFLICT DO NOTHING;
+    RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER catalog_demo AFTER INSERT OR UPDATE OF id ON workspaces
+    FOR EACH ROW WHEN (NEW.id='demo') EXECUTE FUNCTION catalog_seed_demo();
+UPDATE workspaces SET id=id WHERE id='demo' AND NOT EXISTS
+    (SELECT FROM catalog_services WHERE workspace='demo' AND id='customers');
+
+CREATE OR REPLACE VIEW catalog_visible AS
+SELECT s.workspace AS provider, s.id AS service, s.name, s.mode, s.root, s.credential_ref,
+       o.id, o.path, o.fields, s.workspace AS consumer, NULL::uuid AS grant_id
+FROM catalog_services s LEFT JOIN catalog_operations o ON (s.workspace,s.id)=(o.workspace,o.service)
+UNION ALL
+SELECT s.workspace, s.id, s.name, s.mode, s.root, s.credential_ref,
+       o.id, o.path, o.fields, g.consumer, g.id
+FROM catalog_grants g JOIN catalog_operations o ON (g.provider,g.operation)=(o.workspace,o.id)
+JOIN catalog_services s ON (s.workspace,s.id)=(o.workspace,o.service)
+WHERE g.status='ACTIVE';

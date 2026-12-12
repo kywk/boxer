@@ -37,6 +37,7 @@ local function validate(conf)
   end
 
   local plan = json.decode(raw)
+  if not plan or not require("kong.plugins.boxer.policy").unique(raw) then return nil, "invalid plan" end
   if not only_fields(plan, fields) or plan.planVersion ~= 1
      or type(plan.flowId) ~= "string" or not plan.flowId:find("%S")
      or not integer(plan.revision)

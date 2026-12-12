@@ -4,7 +4,7 @@ import { request, type Deployment, type Revision, type Draft } from './api'
 
 const props = defineProps<{
   base: string; path: string; active: number | null; draft: Draft
-  dirty: boolean; canEdit: boolean; canPublish: boolean
+  invalid: boolean; testing: boolean; dirty: boolean; canEdit: boolean; canPublish: boolean
 }>()
 const emit = defineEmits<{ activated: [revision: number]; lock: [locked: boolean] }>()
 const history = ref<Revision[]>([])
@@ -21,7 +21,7 @@ const input = computed(() => source.value === null ? { draftVersion: props.draft
 let timer: number | undefined
 let disposed = false
 let token = ''
-watch([source, () => props.draft, () => props.dirty], () => { preview.value = undefined }, { deep: true })
+watch([source, () => props.invalid, () => props.draft, () => props.dirty], () => { preview.value = undefined }, { deep: true })
 watch(busy, value => emit('lock', value))
 onUnmounted(() => { disposed = true; window.clearTimeout(timer) })
 
@@ -59,6 +59,11 @@ async function poll() {
     timer = window.setTimeout(() => run(poll), 1500)
   }
 }
+async function reconcile() {
+  if (!props.canPublish || !job.value) return
+  await request(props.base + '/deployments/' + encodeURIComponent(job.value.deploymentId) + '/reconcile', {})
+  await poll()
+}
 async function publish() {
   if (!preview.value?.planHash || blocked.value || props.dirty) return
   const { data } = await request<Deployment>(props.path + '/deployments', {
@@ -89,6 +94,8 @@ onMounted(() => run(async () => {
       <code>{{ job.deploymentId }}</code>
       <pre v-if="job.nodes || job.error">{{ JSON.stringify(job.error || job.nodes, null, 2) }}</pre>
       <p v-if="blocked">尚未確認全部節點生效，暫停新發布。</p>
+      <button v-if="canPublish && ['PARTIAL', 'UNKNOWN'].includes(job.status)" :disabled="busy"
+        @click="run(reconcile)">重新查證部署</button>
       <button v-if="blocked" :disabled="busy" @click="run(poll)">重新查詢進度</button>
     </div>
     <label>發布來源
@@ -100,7 +107,7 @@ onMounted(() => run(async () => {
       </select>
     </label>
     <p v-if="dirty">請先儲存草稿，再驗證發布內容。</p>
-    <button v-if="canEdit" :disabled="dirty || busy || blocked" @click="run(validate)">驗證與查看差異</button>
+    <button v-if="canEdit" :disabled="(invalid && source === null) || testing || dirty || busy || blocked" @click="run(validate)">驗證與查看差異</button>
     <div v-if="preview" class="stack notice">
       <strong>{{ active ? '更新線上 v' + active : '新增專屬路由與 Boxer 實例' }} → {{ source ? '重發 v' + source : '草稿 #' + draft.draftVersion }}</strong>
       <code v-if="activeHash">− {{ activeHash }}</code>
@@ -109,7 +116,7 @@ onMounted(() => run(async () => {
         diff: preview.diff, resources: preview.affectedResources, diagnostics: preview.diagnostics
       }, null, 2) }}</pre>
       <p>{{ source ? '回滾會建立新版本，保留目前草稿。' : '發布後由 Boxer 直接回應符合路由的請求。' }}</p>
-      <button v-if="canPublish" class="primary" :disabled="busy || !preview.planHash" @click="run(publish)">
+      <button v-if="canPublish" class="primary" :disabled="testing || busy || !preview.planHash" @click="run(publish)">
         {{ source ? '確認回滾' : '確認發布' }}
       </button>
       <p v-else>需要 Publisher 權限才能發布。</p>
