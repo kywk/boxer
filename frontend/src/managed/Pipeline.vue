@@ -39,7 +39,7 @@ const edges = computed(() => nodes.value.slice(1).map(({ id }, i) => ({
       <template #node-stage="{ id, data }">
         <Handle v-if="id !== '0'" type="target" :position="Position.Top" />
         <button class="stage" :class="{ chosen: selection === Number(id) }" @click="selection = Number(id)">
-          <b>0{{ Number(id) + 1 }}</b>
+          <b>{{ String(Number(id) + 1).padStart(2, '0') }}</b>
           <span><strong>{{ data.title }}</strong><code>{{ data.detail }}</code></span>
         </button>
         <Handle v-if="Number(id) < nodes.length - 1" type="source" :position="Position.Bottom" />
