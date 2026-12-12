@@ -32,7 +32,7 @@ def exercise(port, admin):
         subprocess.run(["go", "build", "-o", runner, root / "lab/compare.go"],
                        cwd=root / "contracts", check=True)
         subprocess.run(["node_modules/.bin/tsc", "--ignoreConfig", "--target", "ES2023",
-                        "--module", "commonjs", "--skipLibCheck", "--outDir", td,
+                        "--rewriteRelativeImportExtensions", "--module", "commonjs", "--skipLibCheck", "--outDir", td,
                         "src/managed/simulation.ts"], cwd=root / "frontend", check=True)
         base = "/api/v1/workspaces/demo"
         services, _ = call(port, base + "/services")
