@@ -90,3 +90,7 @@ python3 -B lab/managed.py
 - `python3 -B lab/managed.py --programs` 在 B01／P01 基礎上發布串行、平行、條件與逐項處理四組草稿，將控制平面的實際計畫送入 Go Handler，並以相同輸入比對前端模擬及兩個 Kong 節點。需先在 frontend 安裝鎖定依賴。僅 Go 測試程序會把入口替換成同一組測試服務的本機對映埠。
 
 使用 `python3 -B lab/managed.py --hybrid` 將管理 API 發往 CP，發布、重發與回滾均核對兩個 DP。最後同時停止管理服務與 CP，從兩個 DP 再呼叫已發布端點。可搭配 `--programs`。
+
+## 小規模效能基線
+
+`python3 -B lab/managed.py --benchmark` 只向這次建立的隔離環境發送測試請求。依序量測一般 Route、單次呼叫、兩次串行、十次平行與額外延遲 75 ms 的後端。每組 60 次、並行 4，驗證 HTTP 回應與後端呼叫數，輸出吞吐量、p50／p95／p99 及結束時節點資源快照。此樣本供開發版回歸比較，無法推估正式環境容量或資源峰值。

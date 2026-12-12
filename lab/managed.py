@@ -99,14 +99,14 @@ def exercise(port):
     check_proxy(OUTPUT)
 
 
-def run(binary, hold, programs=False, certs=None):
+def run(binary, hold, programs=False, certs=None, benchmark=False):
     lab.boot(True, GATEWAY, hybrid_certs=certs)
     admin = "cp" if certs else "a"
     # Route approved calls through Kong itself. The host-specific overview route
-    # never shares this prefix because these two regexes are anchored.
+    # never shares this prefix because the upstream route is bound to a separate host.
     lab.api("/services", {"name": "customers", "url": "http://mock:8080"}, node=admin)
     lab.api("/services/customers/routes", {"name": "operations", "strip_path": False,
-            "methods": ["GET"], "hosts": ["a"], "paths": ["~/customers/C001(/policies)?$"]}, node=admin)
+            "methods": ["GET"], "hosts": ["a"], "paths": ["~/customers/(C001|slow)(/policies)?$"]}, node=admin)
     lab.start("store", lab.PG, "-e", "POSTGRES_USER=boxer", "-e", "POSTGRES_PASSWORD",
               "-p", "127.0.0.1::5432")
     lab.wait(lambda: subprocess.call(["docker", "exec", lab.containers["store"], "pg_isready",
@@ -130,6 +130,9 @@ def run(binary, hold, programs=False, certs=None):
         if programs:
             import conformance
             conformance.exercise(port, admin)
+        if benchmark:
+            from benchmark import measure
+            measure(admin)
         if hold:
             input("Managed lab ready. Press Enter to stop. ")
     finally:
@@ -147,9 +150,10 @@ if __name__ == "__main__":
     parser.add_argument("--hold", action="store_true")
     parser.add_argument("--programs", action="store_true")
     parser.add_argument("--hybrid", action="store_true")
+    parser.add_argument("--benchmark", action="store_true")
     args = parser.parse_args()
     from hybrid import certificate
     with tempfile.TemporaryDirectory() as td, lab.environment():
         binary = str(Path(td) / "boxer")
         subprocess.run(["go", "build", "-o", binary, "."], cwd=SERVER, check=True)
-        run(binary, args.hold, args.programs, certificate(td) if args.hybrid else None)
+        run(binary, args.hold, args.programs, certificate(td) if args.hybrid else None, args.benchmark)
