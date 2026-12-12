@@ -38,6 +38,7 @@ local function apply(status, pattern)
   if status == 201 then ngx.sleep(1) end
 end
 
+if os.getenv("B01_ONLY") ~= "1" then
 apply(400, "route")
 boxer.route = { id = route }
 boxer.config.plan = raw .. " "
@@ -75,3 +76,58 @@ for line in io.lines("/tmp/proxy.log") do
 end
 assert(count == 1, count)
 print("PASS route, hash, plan, 401, 403, 200, disabled 503, node evidence")
+end
+
+local fixture = assert(io.open("/boxer/b01.json"))
+local plan = fixture:read("*a"):gsub("http://gateway", "http://127.0.0.1:8000")
+fixture:close()
+local overview = {
+  name = "overview", methods = { "GET" }, hosts = { "api.example.test" },
+  paths = { "~/customers/(?<id>[^/]+)/overview$" },
+  plugins = { { name = "boxer", config = { plan = plan, plan_hash = hash(plan) } } },
+}
+-- The two mock operations share only the isolated test worker.
+local mock = {
+  name = "operations", paths = { "/customers" },
+  plugins = { { name = "pre-function", config = { access = { [=[
+    local h = kong.request.get_headers()
+    if h.authorization or h.cookie or h.apikey or next(kong.request.get_query()) then
+      return kong.response.exit(403)
+    end
+    local path = kong.request.get_raw_path()
+    if path == "/customers/slow" then ngx.sleep(4) end
+    if path == "/customers/C%20%2B001" then
+      return kong.response.exit(200, { id = "C +001" })
+    end
+    if path == "/customers/C%20%2B001/policies" then
+      return kong.response.exit(200, { items = { { id = "P01" } } })
+    end
+    return kong.response.exit(503, { detail = "private" })
+  ]=] } } } },
+}
+config.routes = { overview, mock }
+config.plugins = nil
+local bad = plan:gsub("127.0.0.1", "localhost")
+overview.plugins[1].config = { plan = bad, plan_hash = hash(bad) }
+apply(400, "unsupported plan")
+overview.plugins[1].config = { plan = plan, plan_hash = hash(plan) }
+apply(201)
+local function overview_probe(id, status)
+  local res = assert(http.new():request_uri("http://127.0.0.1:8000/customers/" .. id .. "/overview?q=private", {
+    headers = { Host = "api.example.test", Authorization = key, Cookie = key, apikey = key },
+  }))
+  assert(res.status == status, res.status .. " " .. res.body)
+  local body = json.decode(res.body)
+  if status == 200 then
+    assert(res.headers["X-Boxer-Plan-Hash"] == hash(plan))
+    assert(res.headers["X-Boxer-Test"] == "overview")
+    assert(body.customer.id == "C +001" and body.policies[1].id == "P01")
+  else
+    assert(body.requestId and body.code and not res.body:find("private"))
+    assert(not res.headers["X-Boxer-Plan-Hash"])
+  end
+end
+overview_probe("C%20+001", 200)
+overview_probe("failed", 502)
+overview_probe("slow", 504)
+print("PASS B01 gateway, capture, mapping, headers, credential isolation, 502, 504")

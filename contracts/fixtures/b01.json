@@ -1,0 +1,14 @@
+{
+  "planVersion": 1,
+  "flowId": "overview",
+  "revision": 1,
+  "steps": [
+    {"id":"customer","method":"GET","url":"http://gateway/customers/{id}"},
+    {"id":"policies","method":"GET","url":"http://gateway/customers/{id}/policies"}
+  ],
+  "response": {
+    "status": 200,
+    "headers": {"X-Boxer-Test":"overview"},
+    "body": {"customer":"$customer","policies":"$policies.items"}
+  }
+}

@@ -9,6 +9,7 @@ export default defineConfig({
   },
   server: {
     proxy: {
+      '/api/v1': 'http://127.0.0.1:8081',
       '/api/codegen': 'http://localhost:8080',
     },
   },

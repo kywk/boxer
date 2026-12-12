@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -15,16 +16,19 @@ func strictJSON(data []byte, dest any) bool {
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	return checkValue(dec, reflect.TypeOf(dest).Elem())
+	return checkValue(dec, reflect.TypeOf(dest).Elem(), 0)
 }
 
-func checkValue(dec *json.Decoder, t reflect.Type) bool {
+func checkValue(dec *json.Decoder, t reflect.Type, depth int) bool {
 	tok, err := dec.Token()
 	if err != nil {
 		return false
 	}
 	if t == reflect.TypeOf(json.RawMessage{}) {
 		t = nil
+	}
+	if _, container := tok.(json.Delim); container && depth >= 64 {
+		return false
 	}
 	switch tok {
 	case json.Delim('{'):
@@ -37,10 +41,12 @@ func checkValue(dec *json.Decoder, t reflect.Type) bool {
 			}
 			seen[name] = true
 			var child reflect.Type
-			if t != nil {
+			if t != nil && t.Kind() == reflect.Map {
+				child = t.Elem()
+			} else if t != nil {
 				for i := 0; i < t.NumField(); i++ {
 					f := t.Field(i)
-					if f.Tag.Get("json") == name {
+					if strings.Split(f.Tag.Get("json"), ",")[0] == name {
 						child = f.Type
 						break
 					}
@@ -49,7 +55,7 @@ func checkValue(dec *json.Decoder, t reflect.Type) bool {
 					return false
 				}
 			}
-			if !checkValue(dec, child) {
+			if !checkValue(dec, child, depth+1) {
 				return false
 			}
 		}
@@ -59,7 +65,7 @@ func checkValue(dec *json.Decoder, t reflect.Type) bool {
 			child = t.Elem()
 		}
 		for dec.More() {
-			if !checkValue(dec, child) {
+			if !checkValue(dec, child, depth+1) {
 				return false
 			}
 		}

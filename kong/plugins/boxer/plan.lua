@@ -1,4 +1,5 @@
 local json = require("cjson.safe").new()
+local runtime = require "kong.plugins.boxer.runtime"
 local sha256 = require "resty.sha256"
 local hex = require("resty.string").to_hex
 
@@ -23,7 +24,7 @@ local function only_fields(value, allowed)
 end
 
 local fields = { planVersion = true, flowId = true, revision = true, steps = true, response = true }
-local response_fields = { status = true, body = true }
+local response_fields = { status = true, body = true, headers = true }
 
 local function validate(conf)
   local raw = conf.plan
@@ -39,14 +40,29 @@ local function validate(conf)
   if not only_fields(plan, fields) or plan.planVersion ~= 1
      or type(plan.flowId) ~= "string" or not plan.flowId:find("%S")
      or not integer(plan.revision)
-     or getmetatable(plan.steps) ~= json.array_mt or next(plan.steps) then
-    return nil, "expected a version 1 fixed plan with empty steps"
+     or getmetatable(plan.steps) ~= json.array_mt then
+    return nil, "expected a version 1 plan with steps"
   end
 
   local response = plan.response
   if not only_fields(response, response_fields) or not integer(response.status)
      or response.status < 200 or response.status > 599 then
-    return nil, "invalid fixed response"
+    return nil, "invalid response"
+  end
+  if response.headers ~= nil then
+    local h = response.headers
+    if not only_fields(h, { ["X-Boxer-Test"] = true }) or getmetatable(h) then
+      return nil, "invalid plan headers"
+    end
+    local v = h["X-Boxer-Test"]
+    if v ~= nil and (type(v) ~= "string" or #v > 128 or not v:match("^[%w_.-]+$")) then
+      return nil, "invalid plan header value"
+    end
+  end
+  if next(plan.steps) then
+    if response.status == 204 or response.status == 205 or response.status == 304
+       or not runtime.validate(plan) then return nil, "unsupported plan" end
+    return plan
   end
   if response.status == 204 or response.status == 205 or response.status == 304 then
     if response.body ~= nil and response.body ~= json.null then

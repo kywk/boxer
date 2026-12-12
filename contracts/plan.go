@@ -1,4 +1,4 @@
-// Package contracts defines the Boxer Kong plugin payload and D1 capabilities.
+// Package contracts defines the Boxer Kong plugin payload and runtime capabilities.
 package contracts
 
 import (
@@ -33,7 +33,7 @@ type Plan struct {
 	Response    Response `json:"response"`
 }
 
-// Step reserves the B01 wire format. D1 cannot execute steps.
+// Step identifies an approved gateway operation.
 type Step struct {
 	ID     string `json:"id"`
 	Method string `json:"method"`
@@ -41,8 +41,9 @@ type Step struct {
 }
 
 type Response struct {
-	Status int             `json:"status"`
-	Body   json.RawMessage `json:"body"`
+	Status  int               `json:"status"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    json.RawMessage   `json:"body"`
 }
 
 type Code string
@@ -80,6 +81,9 @@ func (c Config) Parse() (Plan, error) {
 
 // ParsePlan validates the version and structure. Check capabilities before execution.
 func ParsePlan(data []byte) (Plan, error) {
+	if len(data) > 65536 {
+		return Plan{}, InvalidPlan
+	}
 	var header map[string]json.RawMessage
 	var version *int
 	if json.Unmarshal(data, &header) != nil || json.Unmarshal(header["planVersion"], &version) != nil || version == nil {
