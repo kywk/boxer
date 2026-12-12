@@ -13,8 +13,7 @@ var (
 	headerValue = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 )
 
-func gateway() (string, error) {
-	raw := os.Getenv("BOXER_GATEWAY_URL")
+func origin(raw string) (string, error) {
 	match := gatewayRoot.FindStringSubmatch(raw)
 	if match == nil {
 		return "", UnsupportedCapability
@@ -28,7 +27,7 @@ func gateway() (string, error) {
 	return strings.TrimSuffix(raw, "/"), nil
 }
 
-// ValidateExecutable checks both D1 and the common Go/Kong B01 subset.
+// ValidateExecutable checks the common Go/Kong runtime capabilities.
 func (p Plan) ValidateExecutable() error {
 	_, err := compile(p)
 	return err
@@ -61,14 +60,8 @@ func compile(input Plan) (Plan, error) {
 	if len(p.Steps) == 0 {
 		return p, p.ValidateFixedResponse()
 	}
-	root, err := gateway()
-	if err != nil {
+	if _, err = authorize(p, nil); err != nil {
 		return Plan{}, err
-	}
-	customer := root + "/customers/{id}"
-	if len(p.Steps) != 2 || p.Steps[0] != (Step{"customer", "GET", customer}) ||
-		p.Steps[1] != (Step{"policies", "GET", customer + "/policies"}) {
-		return Plan{}, UnsupportedCapability
 	}
 	if _, err = p.mapping(); err != nil {
 		return Plan{}, err
@@ -76,14 +69,64 @@ func compile(input Plan) (Plan, error) {
 	return p, nil
 }
 
+var (
+	identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	segment    = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
+
+func approvedRoots() map[string]bool {
+	roots := map[string]bool{}
+	for _, raw := range append(strings.Split(os.Getenv("BOXER_DIRECT_ROOTS"), ","), os.Getenv("BOXER_GATEWAY_URL")) {
+		if root, err := origin(strings.Trim(raw, " ")); err == nil {
+			roots[root] = true
+		}
+	}
+	return roots
+}
+
+func targetRoot(target string) string {
+	_, rest, ok := strings.Cut(target, "://")
+	_, path, slash := strings.Cut(rest, "/")
+	if !ok || !slash {
+		return ""
+	}
+	seen := false
+	for _, part := range strings.Split(path, "/") {
+		if part == "{id}" && !seen {
+			seen = true
+			continue
+		}
+		if !segment.MatchString(part) {
+			return ""
+		}
+	}
+	return target[:len(target)-len(path)-1]
+}
+
 func (p Plan) mapping() (map[string]string, error) {
 	var fields map[string]string
-	if json.Unmarshal(p.Response.Body, &fields) != nil || len(fields) == 0 || len(fields) > 16 {
+	if len(p.Response.Body) > 0 && p.Response.Body[0] == '"' {
+		var ref string
+		if json.Unmarshal(p.Response.Body, &ref) != nil {
+			return nil, UnsupportedCapability
+		}
+		fields = map[string]string{"": ref}
+	} else if json.Unmarshal(p.Response.Body, &fields) != nil || len(fields) == 0 || len(fields) > 30 {
 		return nil, UnsupportedCapability
 	}
+	ids := map[string]bool{}
+	for _, s := range p.Steps {
+		ids["$"+s.ID] = true
+	}
 	for _, ref := range fields {
-		if ref != "$customer" && ref != "$policies" && ref != "$policies.items" {
+		parts := strings.Split(ref, ".")
+		if !ids[parts[0]] || len(parts) > 64 {
 			return nil, UnsupportedCapability
+		}
+		for _, key := range parts[1:] {
+			if !segment.MatchString(key) {
+				return nil, UnsupportedCapability
+			}
 		}
 	}
 	return fields, nil

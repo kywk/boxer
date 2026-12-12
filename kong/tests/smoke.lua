@@ -131,3 +131,22 @@ overview_probe("C%20+001", 200)
 overview_probe("failed", 502)
 overview_probe("slow", 504)
 print("PASS B01 gateway, capture, mapping, headers, credential isolation, 502, 504")
+
+if os.getenv("B01_ONLY") ~= "1" then
+  config.routes = { {
+    name = "dynamic", paths = { "/d3" },
+    plugins = { { name = "pre-function", config = { access = { [=[
+      local h = kong.request.get_headers()
+      local path = kong.request.get_raw_path()
+      local expected = {
+        ["/d3/1"] = "", ["/d3/2"] = "caller", ["/d3/3"] = "initial",
+        ["/d3/4"] = "Basic " .. ngx.encode_base64("test:fixture"),
+      }
+      if h.cookie or (h.authorization or "") .. (h["x-test-key"] or "") ~= expected[path] then
+        return kong.response.exit(403)
+      end
+      return kong.response.exit(200, { data = { ok = false } })
+    ]=] } } } },
+  } }
+  apply(201)
+end

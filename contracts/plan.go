@@ -33,11 +33,12 @@ type Plan struct {
 	Response    Response `json:"response"`
 }
 
-// Step identifies an approved gateway operation.
+// Step identifies an approved operation.
 type Step struct {
-	ID     string `json:"id"`
-	Method string `json:"method"`
-	URL    string `json:"url"`
+	ID            string `json:"id"`
+	Method        string `json:"method"`
+	URL           string `json:"url"`
+	CredentialRef string `json:"credentialRef,omitempty"`
 }
 
 type Response struct {

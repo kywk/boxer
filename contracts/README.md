@@ -35,3 +35,19 @@ mux.Handle("GET api.example.test/customers/{id}/overview", handler)
 - 計畫上限 65,536 位元組、64 層。回應標頭僅開放 `X-Boxer-Test`，值限 1–128 個英數字、底線、點或連字號。
 - B01 回應為 1–16 欄的平面物件，值限 `$customer`、`$policies`、`$policies.items`。禁止無本文狀態 204、205、304。上游 204 轉為 null，欄位不存在則映射失敗。
 - 整體 10 秒，每次 3 秒，無重試。每筆上游 JSON 上限 2,000,000 位元組，映射值合計上限 4,000,000 位元組。錯誤只回 code、requestId，輸入錯誤 400、上游失敗 502、逾時 504、映射失敗 500。
+
+## D3 動態計畫
+
+沿用 v1 原文雜湊。空步驟保留 D1 固定回應。動態計畫依陣列順序執行 1–30 個 GET。每步 id 唯一且符合 `[A-Za-z_][A-Za-z0-9_]{0,63}`。管理端負責把已授權的 operationRef 編譯成下列步驟，並檢查操作、工作區與設定檔使用權。
+
+```json
+{"planVersion":1,"flowId":"orders","revision":1,
+ "steps":[{"id":"order","method":"GET","url":"https://orders.example/v1/orders/{id}","credentialRef":"orders-read"}],
+ "response":{"status":200,"body":{"total":"$order.data.total"}}}
+```
+
+- 目的地須完全符合 `BOXER_GATEWAY_URL` 或逗號分隔的 `BOXER_DIRECT_ROOTS` 其中一個 HTTP(S) 根網址。根網址沿用 B01 主機與可選連接埠格式。至少一段路徑，每段限 `[A-Za-z0-9_-]+`，可用一段完整的 `{id}`。禁止查詢、片段與轉址。Go 使用 ServeMux 的 `{id}`，直接呼叫 Handler 時仍識別 B01 路徑。靜態路徑不需 id。
+- body 可直接填 `"$order"`、`"$order.data.total"` 或包含 1–30 個引用的平面物件。最多向下取得 63 層物件欄位，欄位使用與靜態路徑段相同的字元集。保留 null 與 false，缺欄位時回映射錯誤。沿用 B01 逾時、回應大小與標頭限制。
+- 平台設定 `BOXER_CREDENTIAL_PROFILES` 為 JSON 陣列，例如 `[{"id":"orders-read","name":"訂單讀取","type":"api-key","root":"https://orders.example","secretRef":"ORDERS_READ_KEY","header":"X-API-Key"}]`。id 限 1–128 個英數字、點、底線或連字號，不可重複。root 必須與操作根網址相同，設定檔本身不會擴充目的地清單。
+- 省略 credentialRef 或使用 none 時不傳憑證。pass-through 僅轉送單一 Authorization。api-key 讀取 secretRef 指定的環境變數，預設送 X-API-Key，可指定 apikey、api-key 或 X- 開頭的英數及連字號標頭，排除 X-Forwarded 和 X-Kong- 前綴。basic 讀取同樣來源的 `使用者:密碼` 再編碼。機密只在執行端解析，值限 1–8192 個可列印 ASCII 字元。傳送認證要求 HTTPS，隔離測試允許 HTTP 的 127.0.0.1。
+- 驗證階段核對綁定與類型，每次執行前重新檢查所有步驟及機密。機密缺失、設定檔撤銷或目標變更會中止，回 500 BOXER_INVALID_CONFIG。現有格式缺少 OAuth2 Client Credentials 權杖端點及 mTLS 憑證配對規格，兩者均拒絕。環境變數由程序啟動時繼承，外部輪替須更新並重啟相關程序。

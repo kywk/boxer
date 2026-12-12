@@ -55,6 +55,13 @@ func checkValue(dec *json.Decoder, t reflect.Type, depth int) bool {
 					return false
 				}
 			}
+			if t == reflect.TypeOf(Step{}) && name == "credentialRef" {
+				v, err := dec.Token()
+				if err != nil || v == nil || v == "" {
+					return false
+				}
+				continue
+			}
 			if !checkValue(dec, child, depth+1) {
 				return false
 			}
