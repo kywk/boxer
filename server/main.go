@@ -89,6 +89,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	handler, err = withEditor(handler, os.Getenv("BOXER_WEB_ROOT"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		log.Fatal("cannot bind BOXER_ADDR")

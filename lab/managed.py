@@ -120,6 +120,8 @@ def run(binary, hold, programs=False, certs=None, benchmark=False):
                BOXER_DATABASE_URL=f"postgres://boxer:{os.environ['POSTGRES_PASSWORD']}@127.0.0.1:{db_port}/boxer?sslmode=disable",
                BOXER_KONG_ADMIN=f"http://127.0.0.1:{lab.ports[admin, 8001]}",
                BOXER_KONG_PROBES=",".join(f"http://127.0.0.1:{lab.ports[n, 8000]}" for n in "ab"))
+    if os.getenv("BOXER_LAB_WEB"):
+        env["BOXER_WEB_ROOT"] = str(Path(os.environ["BOXER_LAB_WEB"]).resolve(strict=True))
     proc = subprocess.Popen([binary], env=env)
     try:
         def ready():
@@ -154,6 +156,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     from hybrid import certificate
     with tempfile.TemporaryDirectory() as td, lab.environment():
-        binary = str(Path(td) / "boxer")
-        subprocess.run(["go", "build", "-o", binary, "."], cwd=SERVER, check=True)
+        binary = os.getenv("BOXER_LAB_BINARY")
+        if not binary:
+            binary = str(Path(td) / "boxer")
+            subprocess.run(["go", "build", "-o", binary, "."], cwd=SERVER, check=True)
         run(binary, args.hold, args.programs, certificate(td) if args.hybrid else None, args.benchmark)

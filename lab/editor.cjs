@@ -9,7 +9,7 @@ async function verify(engine) {
     page.setDefaultTimeout(8000)
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.goto('http://127.0.0.1:5173/')
+    await page.goto('http://127.0.0.1:' + (Number(process.env.BOXER_EDITOR_PORT) || 5173) + '/')
     await page.getByRole('button', { name: /新建端點/ }).click()
     const method = page.getByRole('combobox', { name: '方法' })
     await method.focus()
