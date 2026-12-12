@@ -83,3 +83,8 @@ python3 -B lab/managed.py
 ## Hybrid 雙節點演練
 
 執行 `python3 -B lab/hybrid.py`，需本機有 OpenSSL。測試建立只用一天的暫時共用叢集憑證，透過唯讀掛載連接一個控制平面與兩個資料平面。兩個 DP 都取得第一版後，停止 B 並修改設定，驗證 A 的新結果與 B 重啟後的同步。最後關閉 CP，檢查兩個 DP 仍可回應。此案例使用固定回應，不涵蓋工作區授權或受管發布。部署參數依 [Kong Hybrid 設定](https://developer.konghq.com/gateway/configuration/)。
+
+## 整合測試入口
+
+- `python3 -B lab/server-tests.py` 使用拋棄式 PostgreSQL 執行管理服務測試，包含模擬的 OIDC 與 Kong 管理介面。
+- `python3 -B lab/managed.py --programs` 在 B01／P01 基礎上發布串行、平行、條件與逐項處理四組草稿，將控制平面的實際計畫送入 Go Handler，並以相同輸入比對前端模擬及兩個 Kong 節點。需先在 frontend 安裝鎖定依賴。僅 Go 測試程序會把入口替換成同一組測試服務的本機對映埠。

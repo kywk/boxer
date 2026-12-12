@@ -99,7 +99,7 @@ def exercise(port):
     check_proxy(OUTPUT)
 
 
-def run(binary, hold):
+def run(binary, hold, programs=False):
     lab.boot(True, GATEWAY)
     # Route approved calls through Kong itself. The host-specific overview route
     # never shares this prefix because these two regexes are anchored.
@@ -126,6 +126,9 @@ def run(binary, hold):
             return call(port, "/api/v1/workspaces")[0]
         lab.wait(ready, "management server")
         exercise(port)
+        if programs:
+            import conformance
+            conformance.exercise(port)
         if hold:
             input("Managed lab ready. Press Enter to stop. ")
     finally:
@@ -139,8 +142,9 @@ def run(binary, hold):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--hold", action="store_true")
+    parser.add_argument("--programs", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as td, lab.environment():
         binary = str(Path(td) / "boxer")
         subprocess.run(["go", "build", "-o", binary, "."], cwd=SERVER, check=True)
-        run(binary, args.hold)
+        run(binary, args.hold, args.programs)

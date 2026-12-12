@@ -1,0 +1,7 @@
+const fs = require('node:fs')
+const { simulate } = require(process.argv[2])
+const {draft, operations, mocks} = JSON.parse(fs.readFileSync(0, 'utf8'))
+const result = simulate(draft, operations, 'C001', mocks.map(v => JSON.stringify(v)))
+if (result.response.status !== 200 || result.response.headers['X-Boxer-Test'] !== 'overview')
+  throw Error('unexpected simulated response')
+process.stdout.write(JSON.stringify(result.response.body))
