@@ -1,7 +1,6 @@
 package contracts
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -31,55 +30,35 @@ func NewHandler(input Plan) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	needsID := false
-	for _, step := range p.Steps {
-		needsID = needsID || strings.Contains(step.URL, "{id}")
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		w.Header().Set("Content-Type", "application/json")
 		body := p.Response.Body
-		if len(p.Steps) > 0 {
-			var id string
-			if needsID {
-				var ok bool
-				id, ok = pathID(r)
-				if !ok {
-					failure(w, 400, "BOXER_INVALID_INPUT")
-					return
-				}
-			}
+		if p.main != nil {
 			if r.Method != "GET" {
 				failure(w, 400, "BOXER_INVALID_INPUT")
 				return
 			}
-			headers, err := authorize(p, r)
+			headers, err := authorize(p.Plan, r)
 			if err != nil {
 				failure(w, 500, "BOXER_INVALID_CONFIG")
 				return
 			}
-			outputs := make(map[string]json.RawMessage)
-			for i, step := range p.Steps {
-				data, err := fetch(ctx, strings.Replace(step.URL, "{id}", id, 1), headers[i])
-				if err != nil {
-					var timeout net.Error
-					if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout() {
-						failure(w, 504, "BOXER_TIMEOUT")
-					} else {
-						failure(w, 502, "BOXER_UPSTREAM_FAILED")
-					}
-					return
+			body, err = p.execute(ctx, r, headers)
+			if err != nil {
+				switch {
+				case errors.Is(err, errInput):
+					failure(w, 400, "BOXER_INVALID_INPUT")
+				case timedOut(err) || errors.Is(err, context.Canceled):
+					failure(w, 504, "BOXER_TIMEOUT")
+				case errors.Is(err, errMapping):
+					failure(w, 500, "BOXER_MAPPING_FAILED")
+				case errors.Is(err, errLimit):
+					failure(w, 500, "BOXER_LIMIT_EXCEEDED")
+				default:
+					failure(w, 502, "BOXER_UPSTREAM_FAILED")
 				}
-				outputs["$"+step.ID] = data
-			}
-			body = mapResponse(p, outputs)
-			if body == nil {
-				failure(w, 500, "BOXER_MAPPING_FAILED")
-				return
-			}
-			if ctx.Err() != nil {
-				failure(w, 504, "BOXER_TIMEOUT")
 				return
 			}
 		}
@@ -108,6 +87,10 @@ func pathID(r *http.Request) (string, bool) {
 			return "", false
 		}
 	}
+	return encodeID(id)
+}
+
+func encodeID(id string) (string, bool) {
 	if len(id) == 0 || len(id) > 256 || !utf8.ValidString(id) || id == "." || id == ".." || strings.ContainsAny(id, "/%\\") {
 		return "", false
 	}
@@ -145,66 +128,31 @@ func fetch(ctx context.Context, target string, headers http.Header) (json.RawMes
 	if res.StatusCode == 204 {
 		return json.RawMessage("null"), nil
 	}
-	if res.StatusCode < 200 || res.StatusCode >= 300 || res.ContentLength > maxBody {
+	if res.StatusCode == 502 || res.StatusCode == 503 || res.StatusCode == 504 {
+		return nil, errTransient
+	}
+	if res.ContentLength > maxBody {
+		return nil, errBody
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return nil, InvalidPlan
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxBody || !utf8.Valid(data) || !json.Valid(data) {
+	if len(data) > maxBody {
+		return nil, errBody
+	}
+	if !utf8.Valid(data) || !json.Valid(data) {
 		return nil, InvalidPlan
 	}
 	return data, nil
 }
 
-func mapResponse(p Plan, outputs map[string]json.RawMessage) json.RawMessage {
-	fields, _ := p.mapping()
-	result := make(map[string]json.RawMessage)
-	size := 0
-	// Decode each referenced object once, even for shared deep paths.
-	decoded := map[string]any{}
-	for key, ref := range fields {
-		parts := strings.Split(ref, ".")
-		name := parts[0]
-		value := outputs[name]
-		if len(parts) > 1 {
-			node, ok := decoded[name]
-			if !ok {
-				dec := json.NewDecoder(bytes.NewReader(value))
-				dec.UseNumber()
-				if dec.Decode(&node) != nil {
-					return nil
-				}
-				decoded[name] = node
-			}
-			for _, part := range parts[1:] {
-				obj, _ := node.(map[string]any)
-				node, ok = obj[part]
-				if !ok {
-					return nil
-				}
-			}
-			var err error
-			value, err = json.Marshal(node)
-			if err != nil {
-				return nil
-			}
-		}
-		size += len(value)
-		if value == nil || size > 2*maxBody {
-			return nil
-		}
-		if p.Response.Body[0] == '"' {
-			return value
-		}
-		result[key] = value
-	}
-	raw, err := json.Marshal(result)
-	if err != nil {
-		return nil
-	}
-	return raw
+func timedOut(err error) bool {
+	var timeout net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout()
 }
 
 func failure(w http.ResponseWriter, status int, code string) {
