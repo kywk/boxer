@@ -1,4 +1,4 @@
-// Package kongadmin deploys dedicated, service-less D2 routes. The caller
+// Package kongadmin deploys dedicated, service-less routes. The caller
 // serializes deployments and supplies the approved workspace Admin API root.
 package kongadmin
 
@@ -15,6 +15,7 @@ import (
 )
 
 type Input struct {
+	Fingerprint                                     string
 	Workspace, FlowID, Method, Host, Path           string
 	Plan, PlanHash, RouteID, PluginID, PreviousHash string
 }
@@ -166,9 +167,7 @@ func (a admin) binding(ctx context.Context, in Input, rid, pid string) (plugin, 
 		if p.Name != "boxer" {
 			continue
 		}
-		if found.ID != "" || !identifier.MatchString(p.ID) || pid != "" && p.ID != pid ||
-			p.Route.ID != rid || p.Service != nil || p.Consumer != nil || p.ConsumerGroup != nil ||
-			!p.Enabled || !protocols(p.Protocols) || !p.Config.valid(in.FlowID) {
+		if found.ID != "" || pid != "" && p.ID != pid || !p.validBinding(rid, in.FlowID) {
 			return plugin{}, ErrDrift
 		}
 		found = p
@@ -183,7 +182,7 @@ func (a admin) binding(ctx context.Context, in Input, rid, pid string) (plugin, 
 // is another plan revision guarded by the current PreviousHash.
 func Apply(ctx context.Context, in Input) (Result, error) {
 	out := Result{in.RouteID, in.PluginID, "UNKNOWN"}
-	a, err := newAdmin()
+	a, err := workspaceAdmin(in.Workspace)
 	if err != nil {
 		return out, err
 	}
@@ -194,7 +193,19 @@ func Apply(ctx context.Context, in Input) (Result, error) {
 		return out, errInvalid
 	}
 	want := in.target()
-	r, err := a.inspect(ctx, in, want, in.RouteID)
+	var r route
+	var p plugin
+	adopted := in.Fingerprint != ""
+	if adopted {
+		if !digest.MatchString(in.Fingerprint) || !identifier.MatchString(in.RouteID) {
+			return out, errInvalid
+		}
+		r = want
+		r.ID = in.RouteID
+		p, err = a.adopted(ctx, in, in.PluginID)
+	} else {
+		r, err = a.inspect(ctx, in, want, in.RouteID)
+	}
 	if err != nil {
 		return out, err
 	}
@@ -222,12 +233,14 @@ func Apply(ctx context.Context, in Input) (Result, error) {
 	if staged && in.PreviousHash != "" {
 		return out, ErrDrift
 	}
-	p, err := a.binding(ctx, in, r.ID, in.PluginID)
+	if !adopted {
+		p, err = a.binding(ctx, in, r.ID, in.PluginID)
+	}
 	if err != nil {
 		return out, err
 	}
 	if p.ID == "" {
-		if !staged {
+		if !staged && !adopted {
 			return out, ErrDrift
 		}
 		// Leave an isolated route on failure so retries can resume without
@@ -253,6 +266,16 @@ func Apply(ctx context.Context, in Input) (Result, error) {
 	}
 	out.PluginID = p.ID
 	verify := func(path string) error {
+		if adopted {
+			saved, err := a.adopted(ctx, in, p.ID)
+			if err != nil {
+				return err
+			}
+			if saved.Config != desired {
+				return ErrDrift
+			}
+			return nil
+		}
 		current, err := a.inspect(ctx, in, want, r.ID)
 		if err != nil {
 			return err
