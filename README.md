@@ -1,43 +1,38 @@
-# Boxer — API Gateway Low-Code Editor
+# Boxer 地端 API 聚合編輯器
 
-視覺化 API Gateway 流程編輯器，透過拖拉節點設計 API 組合邏輯，目前原型可產生 Go HTTP Handler 或 Lua 模組。受管發布與共用 Kong 外掛仍在設計階段。
+平台管理員在 Kong 節點安裝一次共用 Lua 外掛。工作區開發人員在獨立的 Boxer 編輯器選取端點、組裝已核准的 API 並模擬回應。發布人員確認差異後將計畫綁到指定 Route。線上流量由 Kong 執行，管理服務離線時仍可使用已生效的版本。
 
-## 地端 Kong 整合開工文件
+**目前適用隔離試用。** [交付紀錄與未驗收項目](docs/delivery.md) · [部署與設定](docs/deployment.md) · [復原手冊](lab/RECOVERY.md)
 
-從 [系統規格與需求追溯](docs/spec-design.md) 開始，依 [架構流程圖](docs/architecture.md)、[分批實作與任務分工](docs/implementation-plan.md)、[驗收與維運](docs/validation.md) 推進。
+## 在本機試用
 
-- [編輯器操作](docs/editor-spec.md) · [管理服務與 API](docs/control-plane-spec.md) · [執行語意與相容性](docs/runtime-spec.md)
-- [領域名詞](GLOSSARY.md) · [架構決策](docs/adr/) · [現有 IR v1](docs/ir-spec.md)
+先備妥[測試環境](docs/deployment.md)，於根目錄執行下列指令。
 
-## 目前原型架構
-
-```
-┌──────────────────────────────────────┐
-│   Visual Flow Editor (Vue Flow)      │  ← 拖拉式流程設計
-│   + Node Palette + Config Panel      │
-│   + Test Executor + Codegen 整合     │
-└───────────────┬──────────────────────┘
-                │ vueFlowToIR()
-                ▼
-┌──────────────────────────────────────┐
-│       Gateway IR (JSON + Zod)        │  ← 核心合約
-└──────────┬───────────────────────────┘
-           │ codegen service / CLI
-    ┌──────┴──────┐
-    ▼             ▼
-Go Handler    Lua 模組
-                  + kong.yaml 範例（CLI）
+```sh
+(cd frontend && npm ci && npm run build)
+BOXER_LAB_PORT=19471 BOXER_LAB_WEB="$PWD/frontend/dist" python3 -B lab/managed.py --hold
 ```
 
-## 快速開始
+看到 Managed lab ready 後開啟 [Boxer](http://127.0.0.1:19471/)，選 Overview，輸入 C001 執行模擬。回到終端按 Enter 可結束並清除實驗資料。
+
+## 受管模式
+
+- [系統規格](docs/spec-design.md) · [架構流程圖](docs/architecture.md) · [分工與進度](docs/implementation-plan.md) · [驗收案例](docs/validation.md)
+- [編輯器](docs/editor-spec.md) · [管理服務](docs/control-plane-spec.md) · [登入與角色](server/auth.md) · [測試案例](server/testing.md)
+- [執行規格](docs/runtime-spec.md) · [計畫格式](docs/program-contract.md) · [Go 契約](contracts/README.md) · [外掛安裝](kong/README.md)
+- [領域名詞](GLOSSARY.md) · [決策](docs/adr/) · [整合測試](lab/README.md)
+
+## 舊版獨立匯出
+
+開啟 `/?prototype` 使用原型。舊版 [IR v1](docs/ir-spec.md) 的匯出能力與限制見 [Codegen](codegen/README.md)。產出的 Lua 範例需獨立封裝，受管模式直接使用共用外掛。
 
 ### 前端編輯器
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
-# → http://localhost:5173
+# → http://localhost:5173/?prototype
 ```
 
 ### Codegen Service（搭配前端使用）
@@ -97,40 +92,6 @@ curl "http://localhost:9090/api/user/?userId=42"
 - **fork/join** 顯式表達並行語義，Go 用 `errgroup`，Lua 用 `ngx.thread`
 - **sub-flow** codegen 時 inline 展開，不做 runtime resolve
 - **switch** 支援多路分支，`sourceHandle` 為 `case:N` 或 `default`
-
-## 專案結構
-
-```
-boxer/
-├── docs/history/                        # 設計文件與決策記錄
-├── frontend/                            # Vue 3 + Vue Flow + TypeScript
-│   └── src/
-│       ├── ir/schema.ts                 # IR Zod Schema（核心合約）
-│       ├── components/
-│       │   ├── FlowEditor.vue           # 主編輯器 + 測試面板 + codegen 整合
-│       │   ├── NodePalette.vue          # 左側拖拉庫
-│       │   ├── ConfigPanel.vue          # 右側屬性面板 + 執行結果顯示
-│       │   └── nodes/                   # 8 種節點 Vue 組件
-│       └── composables/
-│           ├── useFlowValidator.ts      # 連線語義驗證
-│           ├── useIRExport.ts           # vueFlowToIR()
-│           ├── useIRImport.ts           # irToVueFlow() + 自動佈局
-│           ├── useIRExecutor.ts         # 瀏覽器端測試執行器
-│           └── useSubFlowExpander.ts    # sub-flow inline 展開
-└── codegen/                             # Go codegen
-    ├── cmd/main.go                      # CLI 入口 + serve 子命令
-    ├── ir/types.go                      # Go IR 型別
-    ├── core/graph.go                    # 拓樸排序 + 圖分析
-    ├── targets/
-    │   ├── golang/generator.go          # Go handler 生成器
-    │   └── kong/
-    │       ├── generator.go             # Kong Plugin Lua 生成器
-    │       └── deck.go                  # kong.yaml (decK) 生成器
-    ├── server/server.go                 # Codegen HTTP service
-    ├── runtime/upstream.go              # Upstream 介面 + Mock/HTTP 實作
-    ├── demo/main.go                     # E2E demo server
-    └── testdata/                        # 測試 IR + mock 資料
-```
 
 ## 設計決策
 

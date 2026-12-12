@@ -1,4 +1,4 @@
-// Run against a held, synthetic managed.py lab and the local Vite server.
+// Run against a held managed.py lab with the packaged editor or Vite.
 const { chromium, webkit } = require('playwright')
 const assert = require('node:assert/strict')
 
@@ -21,7 +21,7 @@ async function verify(engine) {
     await page.getByRole('button', { name: /Overview/ }).first().click()
     await page.getByLabel('客戶 ID', { exact: true }).fill('C001')
     await page.getByRole('button', { name: '執行模擬' }).click()
-    await page.locator('pre').filter({ hasText: 'P01' }).first().waitFor()
+    await page.locator('strong:has-text("回應輸出 · HTTP 200") + pre').filter({ hasText: 'P01' }).waitFor()
     await page.getByRole('button', { name: '驗證與查看差異' }).click()
     await page.getByRole('button', { name: '確認發布' }).waitFor()
     assert.deepEqual(errors, [])

@@ -1,6 +1,6 @@
 # Boxer 管理服務規格
 
-**狀態**　[ADR 0001](adr/0001-kong-manager-integration.md) 至 [0009](adr/0009-published-aggregation-reuse.md) 定義已確認邊界。下列 API、欄位、狀態命名及復原策略是首版建議設計，尚未實作。Kong 相容性需以實際 Enterprise 版本驗證。
+**狀態**　[ADR 0001](adr/0001-kong-manager-integration.md) 至 [0009](adr/0009-published-aggregation-reuse.md) 定義已確認邊界。下列 API、欄位、狀態命名及復原策略是首版建議設計。現行差異見[交付紀錄](delivery.md)。Kong 相容性需以實際 Enterprise 版本驗證。
 
 ## 1. 管理責任與資料流
 
