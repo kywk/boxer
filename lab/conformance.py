@@ -25,7 +25,7 @@ CASES = [
 ]
 
 
-def exercise(port):
+def exercise(port, admin):
     with tempfile.TemporaryDirectory() as td:
         root = Path(__file__).resolve().parents[1]
         runner = Path(td) / "compare"
@@ -66,7 +66,7 @@ def exercise(port):
                 return state["status"] == "ACTIVE"
 
             lab.wait(ready, name, timeout=32)
-            plugins = lab.api("/plugins")["data"]
+            plugins = lab.api("/plugins", node=admin)["data"]
             raw = next(p["config"]["plan"] for p in plugins if p["name"] == "boxer"
                        and p["config"]["plan_hash"] == preview["planHash"])
             env = {**os.environ, "BOXER_GATEWAY_URL": f"http://127.0.0.1:{lab.ports['mock', 8080]}"}

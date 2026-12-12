@@ -29,18 +29,22 @@ def verify():
     lab.log("Hybrid propagation, restart and CP outage passed")
 
 
+def certificate(td):
+    # Mount a subdirectory. Only this user can traverse the parent on the host.
+    certs = Path(td) / "cluster"
+    certs.mkdir()
+    key = certs / "cluster.key"
+    subprocess.run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes",
+                    "-x509", "-days", "1", "-subj", "/CN=kong_clustering",
+                    "-out", certs / "cluster.crt", "-keyout", key], check=True,
+                   stderr=subprocess.PIPE)
+    os.chmod(key, 0o444)
+    return certs
+
+
 def main():
     with tempfile.TemporaryDirectory() as td, lab.environment():
-        # Mount a subdirectory. Only this user can traverse the parent on the host.
-        certs = Path(td) / "cluster"
-        certs.mkdir()
-        key = certs / "cluster.key"
-        subprocess.run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes",
-                        "-x509", "-days", "1", "-subj", "/CN=kong_clustering",
-                        "-out", certs / "cluster.crt", "-keyout", key], check=True,
-                       stderr=subprocess.PIPE)
-        os.chmod(key, 0o444)
-        lab.boot(True, hybrid_certs=certs)
+        lab.boot(True, hybrid_certs=certificate(td))
         verify()
 
 

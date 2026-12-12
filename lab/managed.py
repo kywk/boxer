@@ -99,13 +99,14 @@ def exercise(port):
     check_proxy(OUTPUT)
 
 
-def run(binary, hold, programs=False):
-    lab.boot(True, GATEWAY)
+def run(binary, hold, programs=False, certs=None):
+    lab.boot(True, GATEWAY, hybrid_certs=certs)
+    admin = "cp" if certs else "a"
     # Route approved calls through Kong itself. The host-specific overview route
     # never shares this prefix because these two regexes are anchored.
-    lab.api("/services", {"name": "customers", "url": "http://mock:8080"})
+    lab.api("/services", {"name": "customers", "url": "http://mock:8080"}, node=admin)
     lab.api("/services/customers/routes", {"name": "operations", "strip_path": False,
-            "methods": ["GET"], "hosts": ["a"], "paths": ["~/customers/C001(/policies)?$"]})
+            "methods": ["GET"], "hosts": ["a"], "paths": ["~/customers/C001(/policies)?$"]}, node=admin)
     lab.start("store", lab.PG, "-e", "POSTGRES_USER=boxer", "-e", "POSTGRES_PASSWORD",
               "-p", "127.0.0.1::5432")
     lab.wait(lambda: subprocess.call(["docker", "exec", lab.containers["store"], "pg_isready",
@@ -117,7 +118,7 @@ def run(binary, hold, programs=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BOXER_", "KONG_", "PG"))}
     env.update(BOXER_DEV="1", BOXER_ADDR=f"127.0.0.1:{port}", BOXER_GATEWAY_URL=GATEWAY,
                BOXER_DATABASE_URL=f"postgres://boxer:{os.environ['POSTGRES_PASSWORD']}@127.0.0.1:{db_port}/boxer?sslmode=disable",
-               BOXER_KONG_ADMIN=f"http://127.0.0.1:{lab.ports['a', 8001]}",
+               BOXER_KONG_ADMIN=f"http://127.0.0.1:{lab.ports[admin, 8001]}",
                BOXER_KONG_PROBES=",".join(f"http://127.0.0.1:{lab.ports[n, 8000]}" for n in "ab"))
     proc = subprocess.Popen([binary], env=env)
     try:
@@ -128,13 +129,15 @@ def run(binary, hold, programs=False):
         exercise(port)
         if programs:
             import conformance
-            conformance.exercise(port)
+            conformance.exercise(port, admin)
         if hold:
             input("Managed lab ready. Press Enter to stop. ")
     finally:
         if proc.poll() is None:
             proc.terminate()
             proc.wait(timeout=10)
+    if certs:
+        lab.docker("stop", "-t", "3", lab.containers["cp"])
     check_proxy(OUTPUT)
     lab.log("B01 and P01 passed including Boxer shutdown")
 
@@ -143,8 +146,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--hold", action="store_true")
     parser.add_argument("--programs", action="store_true")
+    parser.add_argument("--hybrid", action="store_true")
     args = parser.parse_args()
+    from hybrid import certificate
     with tempfile.TemporaryDirectory() as td, lab.environment():
         binary = str(Path(td) / "boxer")
         subprocess.run(["go", "build", "-o", binary, "."], cwd=SERVER, check=True)
-        run(binary, args.hold, args.programs)
+        run(binary, args.hold, args.programs, certificate(td) if args.hybrid else None)
