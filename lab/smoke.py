@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Boxer Traditional lab. Requires only Python 3 and local Docker images."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import http.client
 import json
@@ -83,7 +84,7 @@ def api(path, data=None, **kwargs):
     return body
 
 
-def boot(boxer):
+def boot(boxer, gateway_url=None):
     def publish(p):
         return ("-p", f"127.0.0.1::{p}")
 
@@ -96,6 +97,8 @@ def boot(boxer):
                                   "-q", "-U", "kong", "-h", "127.0.0.1"]) == 0, "postgres")
     opts = ["-e", "KONG_PG_HOST=db", "-e", "KONG_PG_PASSWORD", "-e", "KONG_ANONYMOUS_REPORTS=off",
             "-e", "KONG_NGINX_WORKER_PROCESSES=1", "-e", "KONG_ROLE=traditional"]
+    if gateway_url:
+        opts += ["-e", "BOXER_GATEWAY_URL=" + gateway_url, "-e", "KONG_NGINX_MAIN_ENV=BOXER_GATEWAY_URL"]
     if os.getenv("KONG_LICENSE_DATA"):
         opts += ["-e", "KONG_LICENSE_DATA"]
     if boxer:
@@ -223,18 +226,24 @@ def main():
     if boxer and not all((PLUGIN / f).is_file() for f in ("handler.lua", "schema.lua")):
         parser.error("boxer missing, use --env-only for a baseline")
     log(RUN, "boxer" if boxer else "baseline", "license supplied", bool(os.getenv("KONG_LICENSE_DATA")))
-    def terminate(*_):
-        raise SystemExit(143)
-
-    signal.signal(signal.SIGTERM, terminate)
-    network = docker("network", "create", RUN)
-    try:
+    with environment():
         boot(boxer)
         isolated = exercise(boxer)
         if args.hold:
             input("Enter to clean up ")
         if not isolated and boxer:
             raise SystemExit("INCOMPLETE: Enterprise workspace isolation unavailable")
+
+
+@contextmanager
+def environment():
+    def terminate(*_):
+        raise SystemExit(143)
+
+    signal.signal(signal.SIGTERM, terminate)
+    network = docker("network", "create", RUN)
+    try:
+        yield
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGINT, signal.SIG_IGN)

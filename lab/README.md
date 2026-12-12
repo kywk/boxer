@@ -63,3 +63,15 @@ Kong 3.10.0.0，traditional_compatible，初始啟用實例清單為空，
 2. 從 Manager 傳入工作區、Route、實例 ID，由 Server 重新授權。
    若無深層連結，從 Boxer 首頁選工作區，搜尋 hello，核對 Route 與實例 ID 和本批輸出一致。
 3. 切到另一工作區再開舊連結及搜尋原 ID，均不得取得原流程。上述 UI 流程尚未實測。
+
+## 受管端點整合測試
+
+以 Go 1.27、Python 3 與上述本機 Docker 映像在儲存庫根目錄執行以下指令。
+
+```sh
+python3 -B lab/managed.py
+```
+
+測試自行建置管理服務、啟動兩個 Traditional 節點及分離的 PostgreSQL 資料庫。使用 loopback 隨機埠和合成資料，測試草稿衝突、冪等發布、兩個 Gateway 呼叫、節點生效、回滾及管理服務停止後的結果。可加 `--hold` 使用本機 8081 埠並在回滾後暫停，供前端連入，按 Enter 後繼續測試與清理。
+
+本案例使用顯式開發模式、預設 Kong 工作區與模擬後端，無法證明企業工作區隔離、正式身分授權及 Hybrid 行為。只在隔離開發機執行。
