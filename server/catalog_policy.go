@@ -97,21 +97,8 @@ func (s *server) destination(mode, root, ref string) (string, error) {
 		if p.ID != ref || p.Root != root {
 			continue
 		}
-		// Token exchange and client certificates require executor support.
-		switch p.Type {
-		case "none":
-			return root, nil
-		case "pass-through", "basic", "api-key":
-			if !strings.HasPrefix(root, "https://") {
-				break
-			}
-			if p.Type == "pass-through" {
-				return root, nil
-			}
-			value := os.Getenv(p.SecretRef)
-			if strings.TrimSpace(value) == "" || strings.ContainsAny(value, "\r\n\x00") || p.Type == "basic" && !strings.Contains(value, ":") {
-				break
-			}
+		// profiles validates the reference syntax. Only executors resolve it.
+		if p.Type == "none" || strings.HasPrefix(root, "https://") {
 			return root, nil
 		}
 	}

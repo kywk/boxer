@@ -39,17 +39,24 @@ func TestCatalogPlan(t *testing.T) {
 func TestCatalogPolicy(t *testing.T) {
 	s := server{gateway: "https://gateway"}
 	t.Setenv("BOXER_DIRECT_ROOTS", "https://example.test/v1")
-	t.Setenv("BOXER_CREDENTIAL_PROFILES", `[{"id":"key","name":"Key","type":"api-key","root":"https://example.test/v1","secretRef":"BOXER_TEST_VALUE","header":"X-API-Key"}]`)
 	t.Setenv("BOXER_TEST_VALUE", "")
-	if _, err := s.destination("direct", "https://example.test/v1", "key"); err == nil {
-		t.Fatal("missing value")
-	}
-	t.Setenv("BOXER_TEST_VALUE", rand.Text())
-	if _, err := s.destination("direct", "https://example.test/v1", "key"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.destination("gateway", "", "key"); err == nil {
-		t.Fatal("wrong root")
+	for _, kind := range []string{"api-key", "basic", "oauth2", "mtls"} {
+		raw := `[{"id":"key","name":"Key","type":"` + kind + `","root":"https://example.test/v1","secretRef":"BOXER_TEST_VALUE"}]`
+		t.Setenv("BOXER_CREDENTIAL_PROFILES", raw)
+		if _, err := s.destination("direct", "https://example.test/v1", "key"); err != nil {
+			t.Fatal(kind, err)
+		}
+		if _, err := s.destination("gateway", "", "key"); err == nil {
+			t.Fatal(kind, "wrong root")
+		}
+		t.Setenv("BOXER_CREDENTIAL_PROFILES", strings.Replace(raw, "BOXER_TEST_VALUE", "bad-ref", 1))
+		if _, err := s.destination("direct", "https://example.test/v1", "key"); err == nil {
+			t.Fatal(kind, "invalid reference")
+		}
+		t.Setenv("BOXER_CREDENTIAL_PROFILES", strings.Replace(raw, "https://example.test/v1", "http://gateway", 1))
+		if _, err := (&server{gateway: "http://gateway"}).destination("gateway", "", "key"); err == nil {
+			t.Fatal(kind, "plaintext")
+		}
 	}
 	for _, path := range []string{"/a/../x", "//x", "/a?b", "/a/{id}/{id}", "/%2f", "/a#b"} {
 		if (operation{"op", "GET", path}).valid() {
