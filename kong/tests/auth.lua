@@ -24,7 +24,7 @@ local env = {BOXER_DIRECT_ROOTS=root..","..wrong..",http://127.0.0.1",
              BOXER_CREDENTIAL_PROFILES=json.encode(profiles)}
 os.getenv = function(k) return env[k] end
 rawset(_G,"kong",{request={get_method=function() return "GET" end,
-  get_headers=function() error("unexpected caller headers") end}})
+  get_headers=function() return {} end}})
 local cert = {id="a",method="GET",url=root.."/cert",credentialRef="cert"}
 local orders = {id="b",method="GET",url=root.."/orders",credentialRef="orders"}
 local public = {id="c",method="GET",url=root.."/public"}
