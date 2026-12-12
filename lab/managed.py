@@ -97,7 +97,7 @@ def run(binary, hold):
     # never shares this prefix because these two regexes are anchored.
     lab.api("/services", {"name": "customers", "url": "http://mock:8080"})
     lab.api("/services/customers/routes", {"name": "operations", "strip_path": False,
-            "methods": ["GET"], "hosts": ["a"], "paths": ["~^/customers/C001(/policies)?$"]})
+            "methods": ["GET"], "hosts": ["a"], "paths": ["~/customers/C001(/policies)?$"]})
     lab.start("store", lab.PG, "-e", "POSTGRES_USER=boxer", "-e", "POSTGRES_PASSWORD",
               "-p", "127.0.0.1::5432")
     lab.wait(lambda: subprocess.call(["docker", "exec", lab.containers["store"], "pg_isready",

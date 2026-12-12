@@ -75,3 +75,5 @@ python3 -B lab/managed.py
 測試自行建置管理服務、啟動兩個 Traditional 節點及分離的 PostgreSQL 資料庫。使用 loopback 隨機埠和合成資料，測試草稿衝突、冪等發布、兩個 Gateway 呼叫、節點生效、回滾及管理服務停止後的結果。可加 `--hold` 使用本機 8081 埠並在回滾後暫停，供前端連入，按 Enter 後繼續測試與清理。
 
 本案例使用顯式開發模式、預設 Kong 工作區與模擬後端，無法證明企業工作區隔離、正式身分授權及 Hybrid 行為。只在隔離開發機執行。
+
+瀏覽器驗收可在上述 `--hold` 暫停期間，於 frontend 啟動 `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort`。在可解析 Playwright 且已安裝 Chromium、WebKit 的環境執行 `node lab/editor.cjs`。測試會檢查原生表單高度、開啟 Overview、模擬與預覽，不會按下確認發布。
