@@ -19,7 +19,7 @@ import (
 func TestApprovedPlan(t *testing.T) {
 	const gateway = "http://gateway"
 	t.Setenv("BOXER_GATEWAY_URL", gateway)
-	d := draft{1, "Overview", trigger{"GET", "api.example.test", "/customers/{id}/overview"}, []step{{"customer", "customer"}, {"policies", "policies"}}, response{200, map[string]string{"X-Boxer-Test": "overview"}, map[string]string{"customer": "$customer", "policies": "$policies.items"}}}
+	d := draft{Version: 1, Name: "Overview", Trigger: trigger{"GET", "api.example.test", "/customers/{id}/overview"}, Steps: []step{{ID: "customer", Ref: "customer"}, {ID: "policies", Ref: "policies"}}, Response: response{200, map[string]string{"X-Boxer-Test": "overview"}, map[string]string{"customer": "$customer", "policies": "$policies.items"}}}
 	plan, err := d.compile("flow", 1, gateway)
 	if err != nil || strings.Contains(plan, "trigger") || !strings.Contains(plan, `"url":"http://gateway/customers/{id}/policies"`) {
 		t.Fatal(plan, err)
@@ -116,8 +116,40 @@ func TestManagement(t *testing.T) {
 	exec("INSERT INTO memberships VALUES ('demo','test','Viewer')")
 	call(200, "GET", flows, nil, "")
 	call(403, "PUT", path, d, etag(2))
+	call(403, "GET", flow+"/test-cases", nil, "")
 	exec("UPDATE memberships SET role='Developer' WHERE actor='test'")
 	call(200, "POST", flow+"/validate", object{"draftVersion": 2}, "")
+	cases := flow + "/test-cases"
+	fixture := object{"name": "B01", "input": object{"id": "c1"}, "mocks": object{"customer": []object{{"status": 200, "body": object{"id": "c1"}}}}}
+	var tc struct{ CaseID string }
+	read(call(201, "POST", cases, fixture, ""), &tc)
+	item := cases + "/" + tc.CaseID
+	if !strings.Contains(call(200, "GET", cases, nil, "").Body.String(), tc.CaseID) {
+		t.Fatal("missing case")
+	}
+	call(200, "GET", item, nil, "")
+	call(404, "GET", flows+"/00000000-0000-0000-0000-000000000000/test-cases/"+tc.CaseID, nil, "")
+	test := object{"caseId": tc.CaseID, "draftVersion": 1}
+	call(409, "POST", flow+"/tests", test, "")
+	test["draftVersion"] = 2
+	test["mode"] = "live"
+	call(422, "POST", flow+"/tests", test, "")
+	delete(test, "mode")
+	if !strings.Contains(call(422, "POST", flow+"/tests", test, "").Body.String(), "mocks.policies") {
+		t.Fatal("missing fixture")
+	}
+	fixture["mocks"].(object)["policies"] = []object{{"status": 200, "body": object{"items": []string{"p1"}}}}
+	call(200, "PUT", item, fixture, "")
+	var result struct {
+		Calls int
+		Body  struct{ Policies []string }
+	}
+	read(call(200, "POST", flow+"/tests", test, ""), &result)
+	if result.Calls != 2 || len(result.Body.Policies) != 1 || result.Body.Policies[0] != "p1" {
+		t.Fatal(result)
+	}
+	call(200, "DELETE", item, nil, "")
+	call(404, "POST", flow+"/tests", test, "")
 	call(403, "POST", flow+"/deployments", nil, "")
 	exec("UPDATE memberships SET role='Admin' WHERE actor='test'")
 	call(200, "GET", path, nil, "")
@@ -202,6 +234,42 @@ func TestManagement(t *testing.T) {
 	read(call(200, "GET", flow+"/revisions", nil, ""), &history)
 	if len(history) != 3 {
 		t.Fatal("history")
+	}
+	var parent struct{ FlowID string }
+	read(call(201, "POST", flows, data, ""), &parent)
+	parentURL := flows + "/" + parent.FlowID
+	var parentDraft draft
+	read(call(200, "GET", parentURL+"/draft", nil, ""), &parentDraft)
+	parentDraft.Steps = []step{}
+	parentDraft.Response.Body = map[string]string{"items": "$policies"}
+	include := func(id string, rev int) {
+		parentDraft.Program, _ = json.Marshal([]object{{"op": "include", "flowId": id, "revision": rev}})
+		read(call(200, "PUT", parentURL+"/draft", parentDraft, etag(parentDraft.Version)), &parentDraft)
+	}
+	include(parent.FlowID, 1)
+	call(422, "POST", parentURL+"/validate", object{"draftVersion": 2}, "")
+	include(created.FlowID, 99)
+	call(422, "POST", parentURL+"/validate", object{"draftVersion": 3}, "")
+	include(created.FlowID, 1)
+	if programContract() {
+		var preview struct{ PlanHash string }
+		read(call(200, "POST", parentURL+"/validate", object{"draftVersion": 4}, ""), &preview)
+		call(202, "POST", parentURL+"/deployments", object{"draftVersion": 4, "expectedActiveRevision": nil, "planHash": preview.PlanHash}, "include")
+		original := s.apply
+		applied := false
+		s.apply = func(_ context.Context, in kongadmin.Input) (kongadmin.Result, error) {
+			applied = true
+			if strings.Contains(in.Plan, "include") || !strings.Contains(in.Plan, "_sub0_policies") || !strings.Contains(in.Plan, "$_sub0_policies.items") {
+				t.Fatal(in.Plan)
+			}
+			return kongadmin.Result{RouteID: "parent-route", PluginID: "parent-plugin", Status: "ACTIVE"}, nil
+		}
+		if err = s.runOne(ctx); err != nil || !applied {
+			t.Fatal("worker did not expand", err)
+		}
+		s.apply = original
+	} else {
+		call(422, "POST", parentURL+"/validate", object{"draftVersion": 4}, "")
 	}
 	loc = enqueue("draftVersion", 3, 3, "revoked")
 	exec("DELETE FROM memberships WHERE actor='local:demo'")

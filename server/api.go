@@ -92,7 +92,7 @@ func (s *server) authorize(r *request, role string) error {
 	if rank[actual] < rank[role] {
 		return fail(403)
 	}
-	for _, key := range []string{"flowId", "deploymentId"} {
+	for _, key := range []string{"flowId", "deploymentId", "caseId"} {
 		if id := r.PathValue(key); id != "" && !uuid.MatchString(id) {
 			return fail(404)
 		}
@@ -120,6 +120,13 @@ func (s *server) routes() http.Handler {
 	handle("GET "+root, "", s.listWorkspaces)
 	s.catalogRoutes(handle)
 	s.adoptionRoutes(handle)
+	for _, method := range []string{"GET", "POST"} {
+		handle(method+" "+flowPath+"/test-cases", "Developer", s.cases)
+	}
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		handle(method+" "+flowPath+"/test-cases/{caseId}", "Developer", s.cases)
+	}
+	handle("POST "+flowPath+"/tests", "Developer", s.testFlow)
 	handle("GET "+flows, "Viewer", s.listFlows)
 	handle("POST "+flows, "Developer", s.create)
 	handle("GET "+flowPath+"/draft", "Viewer", s.edit)
@@ -162,7 +169,7 @@ func (s *server) create(w http.ResponseWriter, r request) error {
 	if err := r.decode(&body); err != nil {
 		return err
 	}
-	d := draft{1, body.Name, body.Trigger, []step{{"customer", "customer"}, {"policies", "policies"}}, response{200, map[string]string{"X-Boxer-Test": "overview"}, map[string]string{"customer": "$customer", "policies": "$policies.items"}}}
+	d := draft{Version: 1, Name: body.Name, Trigger: body.Trigger, Steps: []step{{ID: "customer", Ref: "customer"}, {ID: "policies", Ref: "policies"}}, Response: response{200, map[string]string{"X-Boxer-Test": "overview"}, map[string]string{"customer": "$customer", "policies": "$policies.items"}}}
 	if r.workspace != "demo" {
 		d.Steps = []step{}
 		d.Response.Body = map[string]string{}
