@@ -52,6 +52,9 @@ func authorize(p Plan, r *http.Request) ([]stepAuth, error) {
 		if !identifier.MatchString(s.ID) || ids[s.ID] || s.Method != "GET" || !roots[root] {
 			return nil, UnsupportedCapability
 		}
+		if s.NestedFlowID != "" && !approvedNestedTarget(root, s.NestedFlowID) {
+			return nil, UnsupportedCapability
+		}
 		ids[s.ID] = true
 		if s.CredentialRef == "" {
 			auth[i].client = gatewayClient
@@ -87,6 +90,9 @@ type stepAuth struct {
 
 func (p profile) bind(root string, r *http.Request) (stepAuth, error) {
 	a := stepAuth{client: gatewayClient}
+	if p.SecretRef == nestingKeyEnv {
+		return a, UnsupportedCapability
+	}
 	if p.Type == "oauth2" || p.Type == "mtls" {
 		if !strings.HasPrefix(root, "https://") || !envName.MatchString(p.SecretRef) || p.Header != "" {
 			return a, UnsupportedCapability
@@ -128,7 +134,7 @@ func (p profile) resolveHeader(root string, r *http.Request) (http.Header, error
 				name = "X-API-Key"
 			}
 			lower := strings.ToLower(name)
-			if len(name) > 64 || !apiHeader.MatchString(lower) || strings.HasPrefix(lower, "x-forwarded") || strings.HasPrefix(lower, "x-kong-") {
+			if strings.EqualFold(name, budgetHeader) || len(name) > 64 || !apiHeader.MatchString(lower) || strings.HasPrefix(lower, "x-forwarded") || strings.HasPrefix(lower, "x-kong-") {
 				return nil, UnsupportedCapability
 			}
 		}
