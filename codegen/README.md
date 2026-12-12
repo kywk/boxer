@@ -1,6 +1,25 @@
 # Boxer Codegen
 
-Go 工具，將 Gateway IR JSON 生成可部署的 Go HTTP handler 或 Kong Plugin (Lua)。支援 CLI 和 HTTP service 兩種模式。
+CLI 可將舊版 IR 另存為受管草稿。CLI 與 HTTP service 也能產生獨立的 Go handler 或 Lua 模組，供整合測試。這些模板不含 D2／D3 的授權、部署和完整執行預算。
+
+## 遷移 v1.0
+
+在 codegen 目錄執行下列範例。每個 HTTP 節點都要指定一次 `-operation 節點ID=operationRef`，輸出必須是新檔。
+
+```bash
+go run ./cmd migrate -input testdata/migrate-v1.json -output draft.json \
+  -host api.example.test -operation lookup=customer -operation list=policies
+```
+
+- 只轉換單一路徑的 GET 呼叫與 200 回應。入口的單一 `:參數` 轉為 `{id}`，各呼叫須以同一參數作為路徑區段。回應使用平面物件對應，例如 `{'items': policies.items}`。只接受 X-Boxer-Test 回應標頭。
+- 僅支援固定重試間隔、最多三次嘗試、每次最多 3000 ms。沿用舊版 retry.delay 預設 1000 ms。skip 或 default-value 須加 `-confirm-optional` 才轉為選用。非預設策略需支援 D4 的管理端。線性步驟省略 program 與 onError。
+- 遇到直接網址、分支、子流程、未知版本或不支援的運算即停止。保留原檔，逐一核對操作的方法、路徑和授權。另存的 draftVersion 為 1，適用於新建流程，未連線目錄或發布。請先透過管理端驗證並比對結果。
+
+## 匯出前檢查與最小驗證
+
+獨立模板僅接受 v1.0、具名上游、JSONata 欄位／純量／相等比較／計數／平面物件，以及單層 all 分支各一次 HTTP 呼叫後接同一 Join。拒絕未展開子流程、JMESPath、重試、備援、錯誤邊、自訂標頭、請求本文與多步平行等設定。模擬器僅讀取提供的 mock，缺少資料時不會連線。
+
+執行 `go test ./...` 驗證原檔保護、草稿對應、策略限制、三個舊範例與匯出拒絕案例。另在編輯器以 URL 上游和空 mock 執行，應提示缺少資料且不發出請求。Lua 產碼測試未涵蓋安裝後的 Kong。
 
 ## 使用方式
 
@@ -15,7 +34,7 @@ go run ./cmd/main.go -input testdata/flow-user-profile.json -target kong -output
 
 # IR → Kong Plugin Lua + kong.yaml (decK declarative config)
 go run ./cmd/main.go -input testdata/flow-user-profile.json -target kong -output handler.lua -deck
-# → handler.lua + kong.yaml（可直接 deck sync -s kong.yaml）
+# → handler.lua + kong.yaml（需另行設定實際路由與外掛）
 ```
 
 ### Codegen HTTP Service
@@ -97,7 +116,7 @@ codegen/
 
 - `http.HandlerFunc` 閉包，注入 `upstream` interface
 - condition/switch 用 `goto` + label 實現分支（只有被跳轉的節點才生成 label）
-- fork 用 `errgroup` 真正並行，分支邏輯 inline 進 goroutine，`sync.Mutex` 保護 vars
+- fork 用 `sync.WaitGroup.Go`（Go 1.25 以上） 真正並行，分支邏輯 inline 進 goroutine，`sync.Mutex` 保護 vars
 - join 支援 merge / array / custom 三種策略
 - JSONata 表達式全部 runtime evaluate（`jsonata-go`）
 - `interpolate()` 處理 `${ctx.params.xxx}` 路徑插值
@@ -114,4 +133,4 @@ codegen/
 
 - 自動生成 service + route + plugin 配置
 - 自動列出所有 upstream 及預設 K8s service target
-- 可直接 `deck sync -s kong.yaml` 部署到 Kong
+- 僅供整合參考，部署前需驗證外掛、路由擷取及上游設定

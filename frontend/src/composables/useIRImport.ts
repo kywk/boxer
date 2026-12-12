@@ -28,6 +28,11 @@ export function useIRImport() {
 
   function loadFromJSON(json: unknown): GatewayIR {
     const ir = GatewayIRSchema.parse(json)
+    // Zod 預設會移除未知欄位，避免匯入後再匯出時遺失控制語意。
+    assertPreserved(json, ir, 'ir')
+    if (ir.executionHints?.parallelGroups?.length) {
+      throw new Error('v1.0 畫布無法保留 executionHints.parallelGroups')
+    }
     irToVueFlow(ir)
     return ir
   }
@@ -62,4 +67,14 @@ function getYOffset(ir: GatewayIR, nodeId: string, depths: Map<string, number>):
   const siblings = ir.nodes.filter(n => depths.get(n.id) === myDepth)
   const idx = siblings.findIndex(n => n.id === nodeId)
   return idx * 140 + 40
+}
+
+function assertPreserved(raw: unknown, parsed: unknown, path: string) {
+  if (!raw || typeof raw !== 'object') return
+  for (const [key, value] of Object.entries(raw)) {
+    if (!parsed || typeof parsed !== 'object' || !Object.prototype.hasOwnProperty.call(parsed, key)) {
+      throw new Error(`v1.0 畫布無法保留 ${path}.${key}，請先確認流程版本`)
+    }
+    assertPreserved(value, Reflect.get(parsed, key), `${path}.${key}`)
+  }
 }

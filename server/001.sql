@@ -100,3 +100,10 @@ SELECT s.workspace, s.id, s.name, s.mode, s.root, s.credential_ref,
 FROM catalog_grants g JOIN catalog_operations o ON (g.provider,g.operation)=(o.workspace,o.id)
 JOIN catalog_services s ON (s.workspace,s.id)=(o.workspace,o.service)
 WHERE g.status='ACTIVE';
+
+CREATE TABLE IF NOT EXISTS test_cases (
+    workspace text, flow uuid, id uuid DEFAULT gen_random_uuid(),
+    data jsonb NOT NULL, editor text NOT NULL,
+    PRIMARY KEY (workspace,flow,id),
+    FOREIGN KEY (workspace,flow) REFERENCES flows ON DELETE CASCADE
+);

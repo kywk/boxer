@@ -133,6 +133,40 @@ overview_probe("slow", 504)
 print("PASS B01 gateway, capture, mapping, headers, credential isolation, 502, 504")
 
 if os.getenv("B01_ONLY") ~= "1" then
+  local d4 = json.decode(plan)
+  d4.steps[3] = { id="miss", method="GET", url="http://127.0.0.1:8000/customers/missing",
+                  optional=true, maxAttempts=2, delayMs=1, fallback=false }
+  d4.program = json.decode([=[
+    [{"op":"fork","strategy":"all","branches":[
+      [{"op":"call","step":"customer"},{"op":"set","id":"name","value":"$customer.id"}],
+      [{"op":"call","step":"policies"},{"op":"set","id":"total","value":{"count":"$policies.items"}}]
+    ]},
+    {"op":"if","test":{"eq":["$total",1]},
+      "then":[{"op":"set","id":"choice","value":"yes"}],
+      "else":[{"op":"set","id":"choice","value":"no"}]},
+    {"op":"switch","value":"$choice","cases":{"yes":[{"op":"call","step":"miss"}]},
+      "default":[{"op":"set","id":"miss","value":true}]},
+    {"op":"each","id":"ids","items":"$policies.items","concurrency":2,
+     "do":[{"op":"set","id":"policy","value":"$item.id"}],"yield":"$policy"}]
+  ]=])
+  d4.response.body = { name="$name", total="$total", miss="$miss", ids="$ids" }
+  local function install(status)
+    local raw4 = json.encode(d4)
+    overview.plugins[1].config = { plan=raw4, plan_hash=hash(raw4) }
+    apply(status)
+  end
+  d4.program[1].strategy = "race"
+  install(400)
+  d4.program[1].strategy = "all"
+  install(201)
+  local res = assert(http.new():request_uri("http://127.0.0.1:8000/customers/C%20+001/overview", {
+    headers = { Host="api.example.test" },
+  }))
+  assert(res.status == 200, res.body)
+  local data = json.decode(res.body)
+  assert(data.name == "C +001" and data.total == 1 and data.miss == false and data.ids[1] == "P01")
+  print("PASS D4 installed Kong fork, set, count, if, switch, optional, each and strategy rejection")
+
   config.routes = { {
     name = "dynamic", paths = { "/d3" },
     plugins = { { name = "pre-function", config = { access = { [=[

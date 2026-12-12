@@ -2,6 +2,11 @@
 import { computed, ref, shallowRef, onUnmounted } from 'vue'
 import { request, type Draft, type Flow, type Service } from './api'
 import { fields, issue, sample, simulate, validId } from './simulation'
+import FlowEditor from './FlowEditor.vue'
+import CallPolicy from './CallPolicy.vue'
+import SimulationReport from './SimulationReport.vue'
+import { outputs, structure, type Block } from './instructions'
+import { isReference } from './expressions'
 import Pipeline from './Pipeline.vue'
 import Release from './Release.vue'
 
@@ -15,24 +20,52 @@ const draft = ref<Draft>(JSON.parse(JSON.stringify(props.initial)))
 const active = shallowRef(props.flow.activeRevision)
 const saved = shallowRef(JSON.stringify(props.initial))
 const tag = shallowRef(props.etag)
-const dirty = computed(() => saved.value !== JSON.stringify(draft.value))
+const editing = shallowRef(false)
+const advanced = shallowRef(!!(props.initial.program || props.initial.onError))
+const dirty = computed(() => editing.value || saved.value !== JSON.stringify(draft.value))
 const selection = shallowRef(1)
 const step = computed(() => draft.value.steps[selection.value - 1])
 const services = shallowRef(props.services)
 const operations = computed(() => services.value.flatMap(s => s.operations).filter(op => op.method === 'GET'))
 const service = computed(() => services.value.find(s => s.operations.some(o => o.id === step.value?.operationRef)))
 const operation = computed(() => operations.value.find(op => op.id === step.value?.operationRef))
-const problem = computed(() => issue(draft.value, operations.value))
+const problem = computed(() => editing.value ? '請先套用或取消流程 JSON 編輯。' : issue(draft.value, operations.value))
+const sequences = ref(new Map<string, string>())
 const overrides = ref(new Map<string, string>())
 const mocks = computed(() => draft.value.steps.map(s => overrides.value.get(s.id) ?? sample(s.operationRef, customer.value)))
-const sources = computed(() => draft.value.steps.flatMap((s, i) => fields('$' + s.id, mocks.value[i] ?? '')))
+const available = computed(() => draft.value.steps.map((step, i) => {
+  const sequence = sequences.value.get(step.id)
+  let sampleBody = mocks.value[i] ?? ''
+  if (sequence !== undefined) {
+    sampleBody = ''
+    try {
+      const body = JSON.parse(sequence).find((entry: unknown) =>
+        entry && typeof entry === 'object' && 'body' in entry)?.body
+      if (body !== undefined) sampleBody = JSON.stringify(body)
+    } catch { /* 尚未完成序列時只提供根參照。 */ }
+  }
+  return fields('$' + step.id, sampleBody).filter(isReference)
+}))
+const sources = computed(() => {
+  const { program, steps } = draft.value
+  const roots = program && structure.safeParse({ program }).success
+    ? outputs(program as Block) : steps.map(s => '$' + s.id)
+  return roots.flatMap(root => {
+    const i = steps.findIndex(s => '$' + s.id === root)
+    return available.value[i] ?? [root]
+  })
+})
 const testing = shallowRef(false)
-const snapshot = computed(() => JSON.stringify([draft.value, customer.value, mocks.value]))
+const snapshot = computed(() => JSON.stringify([draft.value, customer.value, mocks.value, [...sequences.value]]))
 const saving = shallowRef(false)
 const locked = shallowRef(false)
 const error = shallowRef('')
 const customer = shallowRef('C001')
-const result = shallowRef('')
+type Run = ReturnType<typeof simulate>
+const result = shallowRef<Run>()
+const failure = shallowRef('')
+const trace = shallowRef<Run['trace']>([])
+const busy = computed(() => saving.value || locked.value || testing.value)
 const tested = shallowRef('')
 const field = shallowRef('')
 
@@ -73,6 +106,9 @@ function rename(event: Event) {
   const mock = overrides.value.get(old)
   if (mock !== undefined) overrides.value.set(id, mock)
   overrides.value.delete(old)
+  const sequence = sequences.value.get(old)
+  if (sequence !== undefined) sequences.value.set(id, sequence)
+  sequences.value.delete(old)
   current.id = id
   const body = draft.value.response.body
   for (const [key, value] of Object.entries(body)) {
@@ -81,6 +117,7 @@ function rename(event: Event) {
 }
 function removeStep() {
   if (!step.value || draft.value.steps.length <= 1) return
+  sequences.value.delete(step.value.id)
   overrides.value.delete(step.value.id)
   draft.value.steps.splice(selection.value - 1, 1)
   selection.value = Math.min(selection.value, draft.value.steps.length)
@@ -89,6 +126,7 @@ function choose(event: Event, byService = false) {
   const id = (event.target as HTMLSelectElement).value
   const operationId = byService ? services.value.find(s => s.id === id)?.operations.find(o => o.method === 'GET')?.id : id
   if (operationId && step.value && step.value.operationRef !== operationId) {
+    sequences.value.delete(step.value.id)
     overrides.value.delete(step.value.id)
     step.value.operationRef = operationId
   }
@@ -98,13 +136,33 @@ function addField() {
   draft.value.response.body = { ...draft.value.response.body, [field.value]: sources.value[0] ?? '' }
   field.value = ''
 }
+function mockInput(): Parameters<typeof simulate>[3] {
+  return draft.value.steps.map((s, i) => {
+    const text = sequences.value.get(s.id)
+    if (text === undefined) return mocks.value[i] ?? ''
+    try {
+      const sequence = JSON.parse(text)
+      if (Array.isArray(sequence) && sequence.length && sequence.every(entry =>
+        entry && typeof entry === 'object' && !Array.isArray(entry) &&
+        Object.keys(entry).every(k => ['status', 'body', 'delayMs', 'error'].includes(k)))) return sequence
+    } catch { /* 統一標示節點位置。 */ }
+    throw new Error(s.id + ' 的模擬序列須為非空 JSON 物件陣列。')
+  })
+}
 async function test() {
   testing.value = true
   tested.value = snapshot.value
+  result.value = undefined
+  failure.value = ''
+  trace.value = []
   try {
     services.value = (await request<Service[]>(props.base + '/services')).data
-    result.value = JSON.stringify(simulate(draft.value, operations.value, customer.value, mocks.value), null, 2)
-  } catch (e) { result.value = String(e) }
+    result.value = simulate(draft.value, operations.value, customer.value, mockInput())
+    trace.value = result.value.trace
+  } catch (e) {
+    failure.value = String(e)
+    if (e instanceof Error && 'trace' in e && Array.isArray(e.trace)) trace.value = e.trace
+  }
   finally { testing.value = false }
 }
 async function save() {
@@ -143,20 +201,25 @@ onUnmounted(() => window.removeEventListener('beforeunload', warn))
       <details><summary>檢視本機草稿</summary><pre>{{ JSON.stringify(draft, null, 2) }}</pre></details>
     </div>
     <div class="workbench">
-      <Pipeline :draft="draft" :operations="operations" :editable="canEdit" v-model="selection" />
+      <FlowEditor v-if="advanced" v-model="draft" v-model:editing="editing" :disabled="busy" :editable="canEdit" />
+      <Pipeline v-else :draft="draft" :operations="operations" :editable="canEdit" v-model="selection" />
       <aside>
         <section class="stack">
+          <button v-if="!advanced" :disabled="busy" @click="advanced = true">進階流程 · 分支、平行與迭代</button>
+          <button v-else-if="!draft.program && !draft.onError" :disabled="busy || editing" @click="advanced = false">返回串行畫布</button>
+          <p v-if="draft.program" class="notice">操作表只定義可用呼叫。執行順序由主流程決定，修改 ID 後請同步調整指令參照。</p>
+          <datalist id="managed-sources"><option v-for="src in sources" :key="src" :value="src" /></datalist>
           <div class="row">
             <select v-model="selection" class="grow" aria-label="跳至節點" :disabled="saving || locked || testing">
               <option :value="0">請求入口</option>
               <option v-for="(s, i) in draft.steps" :key="i" :value="i + 1">{{ i + 1 }} · {{ s.id }}</option>
               <option :value="draft.steps.length + 1">回應對應</option>
             </select>
-            <button v-if="canEdit" :disabled="saving || locked || testing || draft.steps.length >= 30" @click="addStep">＋ 新增節點</button>
+            <button v-if="canEdit" :disabled="saving || locked || testing || editing || draft.steps.length >= 30" @click="addStep">＋ 新增節點</button>
           </div>
           <p v-if="problem" class="warning" role="alert">{{ problem }}</p>
         </section>
-        <fieldset class="stack" :disabled="!canEdit || saving || locked || testing">
+        <fieldset class="stack" :disabled="!canEdit || busy || editing">
           <template v-if="selection === 0">
             <h2>請求入口</h2>
             <label>端點名稱<input v-model.trim="draft.name" /></label>
@@ -179,22 +242,39 @@ onUnmounted(() => window.removeEventListener('beforeunload', warn))
             </label>
             <code v-if="operation">{{ operation.mode || 'gateway' }} · {{ operation.id }} · {{ operation.credentialRef || '未指定認證' }}</code>
             <p v-if="operation?.mode === 'direct'" class="warning">直接連線不會自動套用目標路由的外掛。</p>
+            <CallPolicy v-model="draft.steps[selection - 1]!" :key="selection" />
             <div v-if="canEdit" class="row">
               <button :disabled="selection === 1" @click="move(-1)">↑ 上移</button>
               <button :disabled="selection === draft.steps.length" @click="move(1)">↓ 下移</button>
               <button :disabled="draft.steps.length <= 1" @click="removeStep">刪除節點</button>
             </div>
             <template v-if="canEdit">
-              <label>模擬回應 JSON
+              <label>模擬方式
+                <select :value="sequences.has(step.id) ? 'sequence' : 'body'"
+                  @change="($event.target as HTMLSelectElement).value === 'sequence'
+                    ? sequences.set(step.id, JSON.stringify([{ status: 503 }])) : sequences.delete(step.id)">
+                  <option value="body">單一回應</option>
+                  <option value="sequence">依序回應或失敗</option>
+                </select>
+              </label>
+              <template v-if="sequences.has(step.id)">
+                <label>模擬序列 JSON
+                  <textarea rows="4" :value="sequences.get(step.id)" @input="sequences.set(step.id, ($event.target as HTMLTextAreaElement).value)" />
+                </label>
+                <p>最後一筆會重複使用。可填 status、body、delayMs 或 error（connection、timeout）。</p>
+                <code>[{"status":503},{"body":{"items":[]},"delayMs":20}]</code>
+              </template>
+              <label v-else>模擬回應 JSON
                 <textarea rows="4" :value="mocks[selection - 1]" @input="overrides.set(step.id, ($event.target as HTMLTextAreaElement).value)" />
               </label>
-              <button v-if="overrides.has(step.id)" @click="overrides.delete(step.id)">重設模擬資料</button>
-              <code>可用欄位 · {{ fields('$' + step.id, mocks[selection - 1] ?? '').join('、') }}</code>
+              <button v-if="!sequences.has(step.id) && overrides.has(step.id)" @click="overrides.delete(step.id)">重設模擬資料</button>
+              <code>可用欄位 · {{ available[selection - 1]?.join('、') }}</code>
             </template>
             <button @click="selection = draft.steps.length + 1">設定回應對應 →</button>
           </template>
           <template v-else>
             <h2>回應對應 · {{ draft.response.status }}</h2>
+            <p>回應只接受具名來源。需要計數或比較時，請先在進階流程新增「設定變數」，再選取輸出。</p>
             <label>X-Boxer-Test<input v-model="draft.response.headers['X-Boxer-Test']" /></label>
             <div v-for="(_, key) in draft.response.body" :key="key" class="row">
               <div class="grow stack">
@@ -214,11 +294,11 @@ onUnmounted(() => window.removeEventListener('beforeunload', warn))
         </fieldset>
         <section v-if="canEdit" class="stack">
           <h2>本機模擬</h2>
-          <div class="row"><input :disabled="testing" v-model.trim="customer" aria-label="客戶 ID" class="grow" /><button :disabled="saving || locked || testing" @click="test">執行模擬</button></div>
+          <div class="row"><input :disabled="testing" v-model.trim="customer" aria-label="客戶 ID" class="grow" /><button :disabled="busy || !!problem" @click="test">執行模擬</button></div>
           <p>重查操作授權後僅使用本機模擬資料，不呼叫後端服務。模擬資料不隨草稿儲存。</p>
-          <template v-if="result">
+          <template v-if="result || failure">
             <strong>{{ tested === snapshot ? '模擬結果' : '先前結果' }}</strong>
-            <pre>{{ result }}</pre>
+            <SimulationReport :run="result" :failure="failure" :trace="trace" />
           </template>
         </section>
         <Release :base="base" :path="path" :draft="draft" :active="active" :dirty="dirty || saving" :invalid="!!problem" :testing="testing"

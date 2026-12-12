@@ -26,19 +26,26 @@ type Config struct {
 }
 
 type Plan struct {
-	PlanVersion int      `json:"planVersion"`
-	FlowID      string   `json:"flowId"`
-	Revision    int64    `json:"revision"`
-	Steps       []Step   `json:"steps"`
-	Response    Response `json:"response"`
+	PlanVersion int             `json:"planVersion"`
+	FlowID      string          `json:"flowId"`
+	Revision    int64           `json:"revision"`
+	Steps       []Step          `json:"steps"`
+	Program     json.RawMessage `json:"program,omitempty"`
+	OnError     json.RawMessage `json:"onError,omitempty"`
+	Response    Response        `json:"response"`
 }
 
 // Step identifies an approved operation.
 type Step struct {
-	ID            string `json:"id"`
-	Method        string `json:"method"`
-	URL           string `json:"url"`
-	CredentialRef string `json:"credentialRef,omitempty"`
+	ID            string          `json:"id"`
+	Method        string          `json:"method"`
+	URL           string          `json:"url"`
+	Optional      bool            `json:"optional,omitempty"`
+	Fallback      json.RawMessage `json:"fallback,omitempty"`
+	MaxAttempts   int             `json:"maxAttempts,omitempty"`
+	TimeoutMs     int             `json:"timeoutMs,omitempty"`
+	DelayMs       int             `json:"delayMs,omitempty"`
+	CredentialRef string          `json:"credentialRef,omitempty"`
 }
 
 type Response struct {
@@ -110,7 +117,7 @@ func (p Plan) ValidateFixedResponse() error {
 	if p.PlanVersion != PlanVersion {
 		return UnsupportedVersion
 	}
-	if len(p.Steps) > 0 {
+	if len(p.Steps) > 0 || p.Program != nil || p.OnError != nil {
 		return UnsupportedCapability
 	}
 	dec := json.NewDecoder(bytes.NewReader(p.Response.Body))

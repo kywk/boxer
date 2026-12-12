@@ -23,7 +23,7 @@ local function only_fields(value, allowed)
   return true
 end
 
-local fields = { planVersion = true, flowId = true, revision = true, steps = true, response = true }
+local fields = { planVersion = true, flowId = true, revision = true, steps = true, program = true, onError = true, response = true }
 local response_fields = { status = true, body = true, headers = true }
 
 local function validate(conf)
@@ -60,7 +60,7 @@ local function validate(conf)
       return nil, "invalid plan header value"
     end
   end
-  if next(plan.steps) then
+  if next(plan.steps) or plan.program ~= nil or plan.onError ~= nil then
     if response.status == 204 or response.status == 205 or response.status == 304
        or not runtime.validate(plan) then return nil, "unsupported plan" end
     return plan

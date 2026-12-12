@@ -38,6 +38,9 @@ export function useIRExecutor() {
     mockParams: Record<string, any>,
     mockUpstreams?: Record<string, any>,
   ): Promise<ExecutionResult> {
+    if (ir.version !== '1.0' || 'program' in ir || 'onError' in ir) {
+      throw fail('原型模擬僅接受 v1.0 流程')
+    }
     isRunning.value = true
     nodeResults.value = new Map()
     const trace: NodeResult[] = []
@@ -116,25 +119,11 @@ export function useIRExecutor() {
       case 'http-call': {
         const path = interpolate(node.config.path, ctx)
         const upstreamName = node.config.upstream.name
-        let data: any
-
-        if (mockUpstreams?.[upstreamName]) {
-          // mock 模式：直接用 mock data
-          const mock = mockUpstreams[upstreamName]
-          data = typeof mock === 'function' ? mock(path, node.config.method) : mock
-        } else {
-          // 真實呼叫（透過 proxy）
-          const baseUrl = node.config.upstream.provider === 'url'
-            ? node.config.upstream.url
-            : `/proxy/${upstreamName}`
-          const res = await fetch(`${baseUrl}${path}`, {
-            method:  node.config.method ?? 'GET',
-            headers: node.config.headers,
-            ...(node.config.body && { body: await evalExpr(node.config.body, ctx.vars) }),
-            signal:  AbortSignal.timeout(node.config.timeout ?? 3000),
-          })
-          data = await res.json()
+        if (!mockUpstreams || !Object.prototype.hasOwnProperty.call(mockUpstreams, upstreamName)) {
+          throw fail(`缺少 ${upstreamName} 的模擬資料，原型不會連線至後端`)
         }
+        const mock = mockUpstreams[upstreamName]
+        const data = typeof mock === 'function' ? await mock(path, node.config.method) : mock
 
         ctx.vars[node.outputVar] = data
         return { done: false, nextId: getNext(ir, node.id, null), output: data }

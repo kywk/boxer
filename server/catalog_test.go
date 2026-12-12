@@ -22,7 +22,8 @@ func (d draft) compile(flow string, rev int64, gateway string) (string, error) {
 }
 
 func TestCatalogPlan(t *testing.T) {
-	d := draft{1, "Test", trigger{"GET", "test.example", "/view/{id}"}, []step{{"b", "policies"}, {"_a", "customer"}}, response{200, nil, map[string]string{"item": "$_a.detail.name", "data": "$b"}}}
+	t.Setenv("BOXER_GATEWAY_URL", "http://gateway")
+	d := draft{Version: 1, Name: "Test", Trigger: trigger{"GET", "test.example", "/view/{id}"}, Steps: []step{{ID: "b", Ref: "policies"}, {ID: "_a", Ref: "customer"}}, Response: response{200, nil, map[string]string{"item": "$_a.detail.name", "data": "$b"}}}
 	if _, err := d.compile("x", 1, "http://gateway"); err != nil {
 		t.Fatal(err)
 	}
@@ -83,6 +84,7 @@ func TestCatalogSharing(t *testing.T) {
 	exec("SET search_path TO " + schema)
 	ctx := context.Background()
 	s := server{db: db, dev: true, gateway: "http://gateway"}
+	t.Setenv("BOXER_GATEWAY_URL", s.gateway)
 	s.apply = func(context.Context, kongadmin.Input) (kongadmin.Result, error) {
 		t.Fatal("revoked call")
 		return kongadmin.Result{}, nil
@@ -146,7 +148,7 @@ func TestCatalogSharing(t *testing.T) {
 	}
 	tr := trigger{"GET", "test.example", "/view/{id}"}
 	flow := "/demo/flows/" + call(201, "POST", "/demo/flows", object{"name": "orders", "trigger": tr})["flowId"].(string)
-	d := draft{1, "orders", tr, []step{{"order", "readOrder"}}, response{200, nil, map[string]string{"value": "$order.amount"}}}
+	d := draft{Version: 1, Name: "orders", Trigger: tr, Steps: []step{{ID: "order", Ref: "readOrder"}}, Response: response{200, nil, map[string]string{"value": "$order.amount"}}}
 	call(200, "PUT", flow+"/draft", d)
 	body := object{"draftVersion": 2}
 	body["planHash"] = call(200, "POST", flow+"/validate", body)["planHash"]

@@ -34,39 +34,36 @@ func (p Plan) ValidateExecutable() error {
 }
 
 // Reparse a private copy so callers cannot change validated targets or headers.
-func compile(input Plan) (Plan, error) {
+func compile(input Plan) (*executable, error) {
 	raw, err := json.Marshal(input)
 	if err != nil || len(raw) > 65536 {
-		return Plan{}, InvalidPlan
+		return nil, InvalidPlan
 	}
 	p, err := ParsePlan(raw)
 	if err != nil {
-		return Plan{}, err
+		return nil, err
 	}
 	if p.Revision > 9007199254740991 {
-		return Plan{}, InvalidPlan
+		return nil, InvalidPlan
 	}
 	for name, value := range p.Response.Headers {
 		if name != "X-Boxer-Test" || !headerValue.MatchString(value) {
-			return Plan{}, UnsupportedCapability
+			return nil, UnsupportedCapability
 		}
 	}
 	switch p.Response.Status {
 	case 204, 205, 304:
-		if len(p.Steps) > 0 || string(p.Response.Body) != "null" {
-			return Plan{}, InvalidPlan
+		if len(p.Steps) > 0 || p.Program != nil || string(p.Response.Body) != "null" {
+			return nil, InvalidPlan
 		}
 	}
-	if len(p.Steps) == 0 {
-		return p, p.ValidateFixedResponse()
+	if len(p.Steps) == 0 && p.Program == nil {
+		return &executable{Plan: p}, p.ValidateFixedResponse()
 	}
 	if _, err = authorize(p, nil); err != nil {
-		return Plan{}, err
+		return nil, err
 	}
-	if _, err = p.mapping(); err != nil {
-		return Plan{}, err
-	}
-	return p, nil
+	return compileProgram(p)
 }
 
 var (
@@ -101,33 +98,4 @@ func targetRoot(target string) string {
 		}
 	}
 	return target[:len(target)-len(path)-1]
-}
-
-func (p Plan) mapping() (map[string]string, error) {
-	var fields map[string]string
-	if len(p.Response.Body) > 0 && p.Response.Body[0] == '"' {
-		var ref string
-		if json.Unmarshal(p.Response.Body, &ref) != nil {
-			return nil, UnsupportedCapability
-		}
-		fields = map[string]string{"": ref}
-	} else if json.Unmarshal(p.Response.Body, &fields) != nil || len(fields) == 0 || len(fields) > 30 {
-		return nil, UnsupportedCapability
-	}
-	ids := map[string]bool{}
-	for _, s := range p.Steps {
-		ids["$"+s.ID] = true
-	}
-	for _, ref := range fields {
-		parts := strings.Split(ref, ".")
-		if !ids[parts[0]] || len(parts) > 64 {
-			return nil, UnsupportedCapability
-		}
-		for _, key := range parts[1:] {
-			if !segment.MatchString(key) {
-				return nil, UnsupportedCapability
-			}
-		}
-	}
-	return fields, nil
 }

@@ -21,6 +21,9 @@ type GenerateResult struct {
 
 // Generate produces a Go HTTP handler from the IR.
 func Generate(flow *ir.GatewayIR) (*GenerateResult, error) {
+	if err := core.CheckExport(flow, "golang"); err != nil {
+		return nil, err
+	}
 	infos, order, err := core.AnalyzeGraph(flow)
 	if err != nil {
 		return nil, fmt.Errorf("graph analysis failed: %w", err)
@@ -79,7 +82,6 @@ type templateNode struct {
 	StatusCode  int
 	Body        string
 	Strategy    string
-	HasFallback bool
 }
 
 type templateCase struct {
@@ -95,33 +97,10 @@ func buildTemplateData(flow *ir.GatewayIR, infos map[string]*core.NodeInfo, orde
 		FlowName:    flow.Name,
 	}
 
-	// collect all goto targets so we know which nodes need labels
-	gotoTargets := map[string]bool{}
-	for _, info := range infos {
-		n := info.Node
-		switch n.Type {
-		case "condition":
-			gotoTargets[info.TrueBranch] = true
-			gotoTargets[info.FalseBranch] = true
-		case "switch":
-			for _, t := range info.CaseBranch {
-				if t != "" {
-					gotoTargets[t] = true
-				}
-			}
-			if info.DefaultID != "" {
-				gotoTargets[info.DefaultID] = true
-			}
-		}
+	labels := map[string]string{}
+	for i, id := range order {
+		labels[id] = fmt.Sprintf("node%d", i)
 	}
-	// nodes that are goto targets and have a NextID also need their NextID labeled
-	// (because they emit "goto NextID" to avoid fall-through)
-	for id := range gotoTargets {
-		if info, ok := infos[id]; ok && info.NextID != "" {
-			gotoTargets[info.NextID] = true
-		}
-	}
-
 	// Track nodes that are inlined into fork goroutines (skip in main flow)
 	inlinedNodes := map[string]bool{}
 	for _, info := range infos {
@@ -142,16 +121,16 @@ func buildTemplateData(flow *ir.GatewayIR, infos map[string]*core.NodeInfo, orde
 		n := info.Node
 
 		tn := templateNode{
-			ID:          n.ID,
+			ID:          labels[id],
 			Type:        n.Type,
-			NeedsLabel:  gotoTargets[n.ID],
+			NeedsLabel:  id != order[0],
 			OutputVar:   n.OutputVar,
-			NextID:      info.NextID,
-			TrueBranch:  info.TrueBranch,
-			FalseBranch: info.FalseBranch,
-			DefaultID:   info.DefaultID,
+			NextID:      labels[info.NextID],
+			TrueBranch:  labels[info.TrueBranch],
+			FalseBranch: labels[info.FalseBranch],
+			DefaultID:   labels[info.DefaultID],
 			Branches:    info.Branches,
-			JoinID:      info.JoinID,
+			JoinID:      labels[info.JoinID],
 			InputVars:   info.InputVars,
 		}
 
@@ -164,9 +143,6 @@ func buildTemplateData(flow *ir.GatewayIR, infos map[string]*core.NodeInfo, orde
 				tn.Method = "GET"
 			}
 			tn.Timeout = n.GetInt("timeout", 3000)
-			if _, ok := n.Config["fallback"]; ok {
-				tn.HasFallback = true
-			}
 
 		case "condition":
 			tn.Expression = n.GetString("expression")
@@ -177,7 +153,7 @@ func buildTemplateData(flow *ir.GatewayIR, infos map[string]*core.NodeInfo, orde
 			for i, c := range cases {
 				target := ""
 				if i < len(info.CaseBranch) {
-					target = info.CaseBranch[i]
+					target = labels[info.CaseBranch[i]]
 				}
 				tn.Cases = append(tn.Cases, templateCase{Value: c, TargetID: target})
 			}
@@ -241,7 +217,6 @@ import (
 	"time"
 
 	"github.com/blues/jsonata-go"
-	"golang.org/x/sync/errgroup"
 )
 
 // upstream is a minimal interface for calling upstream services.
@@ -264,17 +239,13 @@ func Handle{{ .FuncName }}(up upstream) http.HandlerFunc {
 			path := interpolate(` + "`{{ .Path }}`" + `, params)
 			result, err := up.Call("{{ .Upstream.Name }}", path, "{{ .Method }}", {{ .Timeout }}*time.Millisecond)
 			if err != nil {
-{{- if .HasFallback }}
-				vars["{{ .OutputVar }}"] = nil
-{{- else }}
-				http.Error(w, err.Error(), 502)
+				http.Error(w, "upstream failed", 502)
 				return
-{{- end }}
 			} else {
 				vars["{{ .OutputVar }}"] = result
 			}
 		}
-{{- if and .NeedsLabel .NextID }}
+{{- if .NextID }}
 		goto {{ .NextID }}
 {{ end }}
 {{ else if eq .Type "condition" }}{{ if .NeedsLabel }}	{{ .ID }}:
@@ -314,30 +285,32 @@ func Handle{{ .FuncName }}(up upstream) http.HandlerFunc {
 			result, _ := expr.Eval(vars)
 			vars["{{ .OutputVar }}"] = result
 		}
-{{- if and .NeedsLabel .NextID }}
+{{- if .NextID }}
 		goto {{ .NextID }}
 {{ end }}
 {{ else if eq .Type "fork" }}{{ if .NeedsLabel }}	{{ .ID }}:
 {{ end }}		// {{ .ID }}: fork ({{ .Strategy }})
 		{
-			g, _ := errgroup.WithContext(r.Context())
+			var g sync.WaitGroup
+			var failed bool
 {{- range .BranchNodes }}
-			g.Go(func() error {
+			g.Go(func() {
 				// branch {{ .ID }}: http-call → {{ .Upstream.Name }}
 				path := interpolate(` + "`{{ .Path }}`" + `, params)
 				result, err := up.Call("{{ .Upstream.Name }}", path, "{{ .Method }}", {{ .Timeout }}*time.Millisecond)
-				if err != nil { return err }
 				mu.Lock()
+				if err != nil { failed = true }
 				vars["{{ .OutputVar }}"] = result
 				mu.Unlock()
-				return nil
 			})
 {{- end }}
-			if err := g.Wait(); err != nil {
-				http.Error(w, err.Error(), 502)
+			g.Wait()
+			if failed {
+				http.Error(w, "upstream failed", 502)
 				return
 			}
 		}
+		goto {{ .JoinID }}
 {{ else if eq .Type "join" }}{{ if .NeedsLabel }}	{{ .ID }}:
 {{ end }}		// {{ .ID }}: join ({{ .Strategy }})
 		{
@@ -357,6 +330,7 @@ func Handle{{ .FuncName }}(up upstream) http.HandlerFunc {
 			vars["{{ .OutputVar }}"] = result
 {{- end }}
 		}
+		goto {{ .NextID }}
 {{ else if eq .Type "response" }}{{ if .NeedsLabel }}	{{ .ID }}:
 {{ end }}		// {{ .ID }}: response
 		{

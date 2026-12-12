@@ -18,6 +18,9 @@ type GenerateResult struct {
 }
 
 func Generate(flow *ir.GatewayIR) (*GenerateResult, error) {
+	if err := core.CheckExport(flow, "kong"); err != nil {
+		return nil, err
+	}
 	infos, order, err := core.AnalyzeGraph(flow)
 	if err != nil {
 		return nil, fmt.Errorf("graph analysis: %w", err)
@@ -214,16 +217,18 @@ local nodes = {}
 -- {{ .ID }}: http-call → {{ .Upstream }}
 nodes["{{ .ID }}"] = function(ctx)
   local httpc = http.new()
+  httpc:set_timeout({{ .Timeout }})
   local path  = ctx:interpolate("{{ .Path }}")
   local res, err = httpc:request_uri(
     "http://{{ .Upstream }}" .. path,
-    { method = "{{ .Method }}", timeout = {{ .Timeout }} }
+    { method = "{{ .Method }}" }
   )
-  if err then
+  if err or not res or res.status < 200 or res.status >= 300 then
     kong.log.err("{{ .ID }}: ", err)
-    kong.response.exit(502, cjson.encode({ error = err }))
+    kong.response.exit(502, { error = "upstream failed" })
+    return nil
   end
-  ctx.vars["{{ .OutputVar }}"] = cjson.decode(res.body)
+  ctx.vars["{{ .OutputVar }}"] = res.status == 204 and cjson.null or cjson.decode(res.body)
   return "{{ .NextNode }}"
 end
 
@@ -266,17 +271,23 @@ nodes["{{ .ID }}"] = function(ctx)
   {{ range .Branches -}}
   table.insert(threads, ngx.thread.spawn(function()
     local httpc = http.new()
+    httpc:set_timeout({{ .Timeout }})
     local path  = ctx:interpolate("{{ .Path }}")
     local res, err = httpc:request_uri(
       "http://{{ .Upstream }}" .. path,
-      { method = "{{ .Method }}", timeout = {{ .Timeout }} }
+      { method = "{{ .Method }}" }
     )
-    if not err then
-      ctx.vars["{{ .OutputVar }}"] = cjson.decode(res.body)
-    end
+    if err or not res or res.status < 200 or res.status >= 300 then return false end
+    ctx.vars["{{ .OutputVar }}"] = res.status == 204 and cjson.null or cjson.decode(res.body)
+    return true
   end))
   {{ end -}}
-  for _, t in ipairs(threads) do ngx.thread.wait(t) end
+  local failed = false
+  for _, t in ipairs(threads) do
+    local ok, success = ngx.thread.wait(t)
+    if not ok or not success then failed = true end
+  end
+  if failed then kong.response.exit(502, { error = "upstream failed" }) return nil end
   return "{{ .JoinNode }}"
 end
 
@@ -316,7 +327,7 @@ function _M.execute(kong)
     vars   = {},
   }
   ctx.interpolate = function(self, tmpl)
-    return (tmpl:gsub("%${ctx%.params%.(%w+)}", function(k) return self.params[k] or "" end))
+    return (tmpl:gsub("%${ctx%.params%.([%w_]+)}", function(k) return self.params[k] or "" end))
   end
 
   local next_node = "{{ .RootNode }}"

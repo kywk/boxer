@@ -3,6 +3,8 @@ package main
 import (
 	"database/sql"
 	"errors"
+	"net/url"
+	"strings"
 
 	"github.com/lib/pq"
 )
@@ -15,7 +17,14 @@ type binding struct {
 // Re-resolve on every preview, publication and worker attempt. Lock grants
 // through the current verification transaction. Recheck on deployment completion.
 func (s *server) compileCatalog(tx *sql.Tx, workspace, flow string, rev int64, d draft, previous *int64) (string, map[string]binding, error) {
-	if len(d.Steps) < 1 || len(d.Steps) > 30 {
+	if err := s.expand(tx, workspace, flow, &d, &expansion{visiting: map[string]bool{}}); err != nil {
+		return "", nil, err
+	}
+	return s.compileExpanded(tx, workspace, flow, rev, d, previous)
+}
+
+func (s *server) compileExpanded(tx *sql.Tx, workspace, flow string, rev int64, d draft, previous *int64) (string, map[string]binding, error) {
+	if len(d.Steps) == 0 && d.Program == nil || len(d.Steps) > 30 {
 		return "", nil, invalid("steps")
 	}
 	refs := make([]string, len(d.Steps))
@@ -51,6 +60,9 @@ func (s *server) compileCatalog(tx *sql.Tx, workspace, flow string, rev int64, d
 	if err = rows.Err(); err != nil {
 		return "", nil, err
 	}
+	if err := rejectAggregates(tx, d.Trigger, approved); err != nil {
+		return "", nil, err
+	}
 	for id, b := range approved {
 		if b.Grant.Valid {
 			var active bool
@@ -77,4 +89,64 @@ func (s *server) compileCatalog(tx *sql.Tx, workspace, flow string, rev int64, d
 	}
 	plan, err := d.buildPlan(flow, rev, approved)
 	return plan, approved, err
+}
+
+// Nested HTTP aggregation cannot share a trusted budget yet. Block known
+// managed targets, including a self-call while previewing a new endpoint.
+func rejectAggregates(tx *sql.Tx, entry trigger, approved map[string]binding) error {
+	paths := map[string][]string{}
+	var hosts []string
+	for _, b := range approved {
+		u, err := url.Parse(b.URL)
+		if err != nil {
+			return invalid("steps.operationRef")
+		}
+		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		if paths[host] == nil {
+			hosts = append(hosts, host)
+		}
+		paths[host] = append(paths[host], u.Path)
+	}
+	matches := func(host, path string) bool {
+		before, after, ok := strings.Cut(path, "{id}")
+		if !ok {
+			return false
+		}
+		for _, p := range paths[host] {
+			middle, ok := strings.CutPrefix(p, before)
+			if !ok {
+				continue
+			}
+			middle, ok = strings.CutSuffix(middle, after)
+			if ok && middle != "" && !strings.Contains(middle, "/") {
+				return true
+			}
+		}
+		return false
+	}
+	if matches(entry.Host, entry.Path) {
+		return invalid("steps.aggregate")
+	}
+	if len(hosts) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(`SELECT r.snapshot #>> '{trigger,host}', r.snapshot #>> '{trigger,path}'
+ FROM revisions r JOIN flows f ON (r.workspace,r.flow)=(f.workspace,f.id)
+ WHERE r.snapshot #>> '{trigger,host}'=ANY($1)
+ AND (r.revision=f.active OR EXISTS(SELECT FROM deployments j WHERE
+ (j.workspace,j.flow,j.revision)=(r.workspace,r.flow,r.revision) AND j.status NOT IN ('FAILED','ACTIVE')))`, pq.Array(hosts))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var host, path string
+		if err = rows.Scan(&host, &path); err != nil {
+			return err
+		}
+		if matches(host, path) {
+			return invalid("steps.aggregate")
+		}
+	}
+	return rows.Err()
 }
