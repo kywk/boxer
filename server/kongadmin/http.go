@@ -104,9 +104,36 @@ func list[T any](ctx context.Context, a admin, path string) ([]T, error) {
 // BOXER_KONG_PROBES is an explicit opt-in for isolated proxy roots only.
 // Admin credentials never accompany these requests.
 func (a admin) probe(ctx context.Context, in Input) string {
-	roots := strings.Split(os.Getenv("BOXER_KONG_PROBES"), ",")
+	raw := strings.TrimSpace(os.Getenv("BOXER_KONG_PROBES"))
+	if raw == "" {
+		return "UNKNOWN"
+	}
+	roots := strings.Split(raw, ",")
+	// One deadline for all nodes and rounds, including slow HTTP requests.
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	status := "UNKNOWN"
+	for ctx.Err() == nil {
+		status = a.probeOnce(ctx, in, roots)
+		if status == "ACTIVE" {
+			return status
+		}
+		select {
+		case <-ctx.Done():
+			return status
+		case <-time.After(time.Second):
+		}
+	}
+	return status
+}
+
+// Require fresh evidence from every node in the same round.
+func (a admin) probeOnce(ctx context.Context, in Input, roots []string) string {
 	matched, stale := 0, false
 	for _, raw := range roots {
+		if ctx.Err() != nil {
+			break
+		}
 		root, err := rootURL(raw)
 		if err != nil {
 			continue

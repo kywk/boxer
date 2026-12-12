@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func revision(n int) Input {
@@ -82,7 +84,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.t.Error("early cutover")
 		}
 		read(&f.routes[0])
-		if f.routes[0].Paths[0] != "~^/customers/(?<id>[^/]+)/overview$" {
+		if f.routes[0].Paths[0] != "~/customers/(?<id>[^/]+)/overview$" {
 			f.t.Error("capture")
 		}
 		send(f.routes[0])
@@ -167,10 +169,76 @@ func TestNodeEvidence(t *testing.T) {
 	}))
 	defer s.Close()
 	for roots, want := range map[string]string{"/a,/b": "ACTIVE", "/a,/old": "PARTIAL", "/a,/none": "PARTIAL", "/none": "UNKNOWN", "/redirect": "UNKNOWN"} {
-		t.Setenv("BOXER_KONG_PROBES", s.URL+strings.ReplaceAll(roots, ",", ","+s.URL))
-		got, err := Apply(context.Background(), in)
-		if err != nil || got.Status != want {
-			t.Error(roots, got, err)
+		a, err := newAdmin()
+		if err != nil {
+			t.Fatal(err)
 		}
+		nodes := strings.Split(s.URL+strings.ReplaceAll(roots, ",", ","+s.URL), ",")
+		if got := a.probeOnce(context.Background(), in, nodes); got != want {
+			t.Error(roots, got)
+		}
+	}
+}
+
+func TestKongPaths(t *testing.T) {
+	in := revision(1)
+	if isolated != "~/boxer-staging^$" {
+		t.Fatal(isolated)
+	}
+	for path, want := range map[string]bool{
+		isolated:                            false,
+		in.target().Paths[0]:                true,
+		"~/customers/(?<id>[^/]+)/details$": false,
+		"~/customers/.*":                    true,
+	} {
+		if got := (route{Paths: []string{path}}).conflicts(in); got != want {
+			t.Error(path, got)
+		}
+	}
+}
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestProbeWindow(t *testing.T) {
+	in := revision(1)
+	for _, tc := range []struct {
+		name, roots, want string
+		wait              time.Duration
+	}{
+		{"disabled", "", "UNKNOWN", 0},
+		{"sync", "http://node", "ACTIVE", 5 * time.Second},
+		{"stale", "http://node", "PARTIAL", 8 * time.Second},
+		{"missing", "http://node", "UNKNOWN", 8 * time.Second},
+		{"cancel", "http://node", "UNKNOWN", 2 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BOXER_KONG_PROBES", tc.roots)
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				calls := 0
+				a := admin{client: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+					calls++
+					h := http.Header{}
+					if tc.name == "sync" && time.Since(start) >= 5*time.Second {
+						h.Set("X-Boxer-Plan-Hash", in.PlanHash)
+					} else if tc.name == "stale" || tc.name == "sync" {
+						h.Set("X-Boxer-Plan-Hash", revision(2).PlanHash)
+					}
+					return &http.Response{StatusCode: 200, Header: h, Body: http.NoBody}, nil
+				})}}
+				ctx := context.Background()
+				if tc.name == "cancel" {
+					short, cancel := context.WithTimeout(ctx, 2*time.Second)
+					defer cancel()
+					ctx = short
+				}
+				got := a.probe(ctx, in)
+				if got != tc.want || time.Since(start) != tc.wait || (calls == 0) != (tc.roots == "") {
+					t.Fatal(got, time.Since(start), calls)
+				}
+			})
+		})
 	}
 }

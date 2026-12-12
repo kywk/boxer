@@ -74,7 +74,7 @@ func protocols(v []string) bool {
 func (in Input) target() route {
 	name := fmt.Sprintf("boxer-%x", sha256.Sum256([]byte(in.Workspace+"\x00"+in.FlowID)))
 	path := strings.Replace(regexp.QuoteMeta(in.Path), `\{id\}`, "(?<id>[^/]+)", 1)
-	return route{Name: name, Hosts: []string{in.Host}, Methods: []string{in.Method}, Paths: []string{"~^" + path + "$"}, Protocols: []string{"http", "https"}}
+	return route{Name: name, Hosts: []string{in.Host}, Methods: []string{in.Method}, Paths: []string{"~" + path + "$"}, Protocols: []string{"http", "https"}}
 }
 
 // Fail closed on arbitrary PCRE overlap. Literal Kong paths match by prefix.
@@ -100,8 +100,8 @@ func (r route) conflicts(in Input) bool {
 		if p == isolated {
 			continue
 		}
-		if strings.HasPrefix(p, "~^/") && strings.HasSuffix(p, "$") {
-			other := strings.Replace(p[2:len(p)-1], "(?<id>[^/]+)", "{id}", 1)
+		if strings.HasPrefix(p, "~/") && strings.HasSuffix(p, "$") {
+			other := strings.Replace(p[1:len(p)-1], "(?<id>[^/]+)", "{id}", 1)
 			if template.MatchString(other) && !overlap(other, in.Path) {
 				continue
 			}
@@ -126,8 +126,8 @@ func overlap(left, right string) bool {
 	return true
 }
 
-// The second start anchor cannot match after a nonempty literal.
-const isolated = "~^/boxer-staging^$"
+// A start anchor cannot match after a nonempty literal.
+const isolated = "~/boxer-staging^$"
 
 func (a admin) inspect(ctx context.Context, in Input, want route, id string) (route, error) {
 	routes, err := list[route](ctx, a, "/routes")
