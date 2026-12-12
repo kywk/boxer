@@ -96,9 +96,10 @@ local function resolve(p, target, execute)
   return { [name] = value }
 end
 
-local fields = { id=true, method=true, url=true, credentialRef=true }
+local fields = { id=true, method=true, url=true, credentialRef=true, optional=true, fallback=true,
+                 maxAttempts=true, timeoutMs=true, delayMs=true }
 local function prepare(steps, execute)
-  if #steps < 1 or #steps > 30 then return end
+  if #steps > 30 then return end
   local roots, ids, calls, index = {}, {}, {}
   local function add(raw)
     local root, target = origin((raw:gsub("^ +",""):gsub(" +$","")))

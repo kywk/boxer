@@ -14,4 +14,5 @@ docker run --rm --pull=never --network none \
     kong start
     resty /boxer/kong/tests/smoke.lua || { grep -E "error|boxer" /tmp/proxy.log; exit 1; }
     if [ "${B01_ONLY:-}" != 1 ]; then resty -I /boxer /boxer/kong/tests/dynamic.lua; fi
+    if [ "${B01_ONLY:-}" != 1 ]; then resty -I /boxer /boxer/kong/tests/program.lua; fi
   '

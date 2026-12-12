@@ -1,4 +1,4 @@
-# Boxer 共用外掛 0.3.0（D3）
+# Boxer 共用外掛 0.4.0（D4 安全子集）
 
 只在預先隔離的 HTTP／HTTPS 專屬 Route 使用。每個 Route 綁一個 `boxer` 實例，禁止全域、Service、Consumer 與 Consumer Group 綁定。管理端仍須檢查 Route 歸屬、路徑衝突與授權政策。
 
@@ -34,7 +34,7 @@ routes:
 ```
 
 - `plan` 是 JSON 字串。以 `printf '%s' "$plan" | shasum -a 256` 的第一欄填入 `plan_hash`。原始 UTF-8 位元組包含空白及換行，禁止重新序列化後沿用舊摘要。摘要只檢查完整性，設定寫入權限須另行控管。
-- 本版自訂上限為 65,536 位元組、JSON 深度 64。只接受 v1、非空白 flowId、正整數 revision、D1 空 steps 固定回應或 B01、D3 動態計畫。status 限 200–599，204、205、304 的 body 只能省略或填 null，其餘須提供 JSON 值。本文經 cjson 重新編碼，需精確保留的大整數請用字串。禁止動態 Lua。
+- 本版自訂上限為 65,536 位元組、JSON 深度 64。只接受 v1、非空白 flowId、正整數 revision、D1 空 steps 固定回應或 B01、D3、D4 動態計畫。status 限 200–599，204、205、304 的 body 只能省略或填 null，其餘須提供 JSON 值。本文經 cjson 重新編碼，需精確保留的大整數請用字串。禁止動態 Lua。
 - access 優先序為 10。確認驗證、授權、限流先執行，request-termination 在後。範例刻意不綁 Service，停用 Boxer 時保留 503 保護。既有後端路由須先隔離流量，單獨停用外掛無法阻止 Kong 轉送。
 - 每次請求重新驗摘要與 Route。執行期設定異常回 500，僅含 `code=BOXER_INVALID_CONFIG` 與 `requestId`。從受保護的 notice 日誌查找 `boxer_applied`，以時間、node_id、route_id、plugin_id、version、revision、plan_hash、request_id 核對探測回應。這筆紀錄代表已選定回應，未涵蓋後續過濾。缺少節點證據時保留 UNKNOWN。
 
@@ -67,3 +67,14 @@ paths: ['~/customers/(?<id>[^/]+)/overview$']
 依[動態計畫契約](../contracts/README.md#d3-動態計畫)設定各節點。使用 Nginx 主區段模板逐一保留所需的環境變數名稱，例如 `env BOXER_DIRECT_ROOTS;`、`env BOXER_CREDENTIAL_PROFILES;` 及代理節點的 `env ORDERS_READ_KEY;`。請勿把機密值寫進模板、外掛設定或計畫。重新啟動後確認所有 worker 都已更新。使用 HTTPS 前須安裝受信任 CA。Direct 不會套用 Gateway 路由政策，管理端需另行檢查授權及避免循環呼叫。
 
 完整 smoke 另以獨立 resty 程序模擬平台環境與 Kong 入口標頭，對隔離 Kong 回環服務執行四種認證、巢狀映射與拒絕案例。這項測試未驗證正式節點的環境變數注入或 TLS 信任鏈。
+
+## D4 結構化流程
+
+依[流程契約](../docs/program-contract.md)在計畫頂層加入非空的 `program` 指令陣列。此時 `steps` 是最多 30 個 GET 的操作表，可為空。省略 `program` 時沿用串行呼叫。所有操作仍先驗證目的地及認證，只有選中的路徑會發出請求。請由管理端確保允許重送的 GET 才設定重試，並排除聚合入口。
+
+- 支援 `call`、`set`、布林 `if`、字串 `switch`、`fork` 的 `all` 與 `each`。區塊均須非空，分支須提供 else 或 default。最多 50 條指令、含根區塊 5 層。分支匯合後只能引用所有可能路徑都產生的值。平行分支共用唯讀輸入，禁止輸出重名。
+- 值可用純量、空物件、常值陣列、物件路徑參照、陣列 count 與同型純量 eq。非空物件運算只接受 count 和 eq。fallback 是原樣 JSON。路徑禁止原型鏈鍵及陣列索引。call 的 arg 限字串路徑區段，供含 `{id}` 的操作使用。each 的 index 從 0 起算，依輸入順序收集。
+- 數值 0 採預設值。每次最多 3 秒，整體 10 秒，共用 10 個平行名額及 30 次派送。僅暫時性連線錯誤、逾時、502／503／504 可固定間隔重試，預設 100 ms，含首次最多 3 次。選用操作失敗時回 fallback 或 null。節點 onError 限必要操作且只匯出同名結果。頂層 onError 以空變數範圍執行一次，須完整產生回應來源。
+- 每次 each 最多 20 項。另限制每次請求動態執行 10,000 條指令、所有 each 收集值合計 4,000,000 位元組，避免巢狀迭代放大資源用量。硬上限不走備援。未支援其他平行策略、任意程式碼、動態子流程或跨聚合端點預算傳遞。
+
+完整 smoke 在隔離 Kong 載入 D4 路由，另以獨立 OpenResty 程序及模擬 HTTP 回應檢查重試、錯誤分支、派送次數、並行與靜態拒絕。尚未驗證跨引擎一致性、用戶端中斷取消及正式壓測。
