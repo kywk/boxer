@@ -115,7 +115,7 @@ func (a admin) probe(ctx context.Context, in Input) string {
 	status := "UNKNOWN"
 	for ctx.Err() == nil {
 		status = a.probeOnce(ctx, in, roots)
-		if status == "ACTIVE" {
+		if status == "ACTIVE" || status == "DISABLED" {
 			return status
 		}
 		select {
@@ -129,40 +129,49 @@ func (a admin) probe(ctx context.Context, in Input) string {
 
 // Require fresh evidence from every node in the same round.
 func (a admin) probeOnce(ctx context.Context, in Input, roots []string) string {
+	nodes := make([]Observation, len(roots))
+	seen := map[string]bool{}
 	matched, stale := 0, false
-	for _, raw := range roots {
-		if ctx.Err() != nil {
-			break
-		}
+	for i, raw := range roots {
+		n := &nodes[i]
+		n.Node = i + 1
+		n.Status = "UNKNOWN"
 		root, err := rootURL(raw)
-		if err != nil {
+		// A prefixed URL could prove a 404 on a different path.
+		if err != nil || seen[root] || ctx.Err() != nil || in.Disable && strings.Contains(strings.SplitN(root, "://", 2)[1], "/") {
 			continue
 		}
+		seen[root] = true
+		n.ObservedAt = time.Now().UTC()
 		req, err := http.NewRequestWithContext(ctx, "GET", root+strings.ReplaceAll(in.Path, "{id}", "C001"), nil)
 		if err != nil {
 			continue
 		}
 		req.Host = in.Host
-		req.Header.Set("Cache-Control", "no-cache")
+		req.Header.Set("Cache-Control", "no-cache, no-store")
 		resp, err := a.client.Do(req)
 		if err != nil {
 			continue
 		}
+		n.record(resp, in)
 		resp.Body.Close()
-		hashes := resp.Header.Values("X-Boxer-Plan-Hash")
-		if len(hashes) != 1 || resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			continue
-		}
-		if hashes[0] == in.PlanHash {
+		switch n.Status {
+		case "MATCH", "ISOLATED":
 			matched++
-		} else if digest.MatchString(hashes[0]) {
+		case "STALE":
 			stale = true
 		}
 	}
-	if matched == len(roots) {
+	if in.Evidence != nil {
+		*in.Evidence = nodes
+	}
+	if len(nodes) > 0 && matched == len(nodes) && ctx.Err() == nil {
+		if in.Disable {
+			return "DISABLED"
+		}
 		return "ACTIVE"
 	}
-	if matched > 0 || stale {
+	if !in.Disable && (matched > 0 || stale) {
 		return "PARTIAL"
 	}
 	return "UNKNOWN"

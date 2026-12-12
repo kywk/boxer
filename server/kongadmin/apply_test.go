@@ -84,7 +84,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.t.Error("early cutover")
 		}
 		read(&f.routes[0])
-		if f.routes[0].Paths[0] != "~/customers/(?<id>[^/]+)/overview$" {
+		if f.routes[0].Paths[0] != isolated && f.routes[0].Paths[0] != "~/customers/(?<id>[^/]+)/overview$" {
 			f.t.Error("capture")
 		}
 		send(f.routes[0])

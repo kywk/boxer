@@ -49,5 +49,12 @@ mux.Handle("GET api.example.test/customers/{id}/overview", handler)
 - 目的地須完全符合 `BOXER_GATEWAY_URL` 或逗號分隔的 `BOXER_DIRECT_ROOTS` 其中一個 HTTP(S) 根網址。根網址沿用 B01 主機與可選連接埠格式。至少一段路徑，每段限 `[A-Za-z0-9_-]+`，可用一段完整的 `{id}`。禁止查詢、片段與轉址。Go 使用 ServeMux 的 `{id}`，直接呼叫 Handler 時仍識別 B01 路徑。靜態路徑不需 id。
 - body 可直接填 `"$order"`、`"$order.data.total"` 或包含 1–30 個引用的平面物件。最多向下取得 63 層物件欄位，欄位使用與靜態路徑段相同的字元集。保留 null 與 false，缺欄位時回映射錯誤。沿用 B01 逾時、回應大小與標頭限制。
 - 平台設定 `BOXER_CREDENTIAL_PROFILES` 為 JSON 陣列，例如 `[{"id":"orders-read","name":"訂單讀取","type":"api-key","root":"https://orders.example","secretRef":"ORDERS_READ_KEY","header":"X-API-Key"}]`。id 限 1–128 個英數字、點、底線或連字號，不可重複。root 必須與操作根網址相同，設定檔本身不會擴充目的地清單。
-- 省略 credentialRef 或使用 none 時不傳憑證。pass-through 僅轉送單一 Authorization。api-key 讀取 secretRef 指定的環境變數，預設送 X-API-Key，可指定 apikey、api-key 或 X- 開頭的英數及連字號標頭，排除 X-Forwarded 和 X-Kong- 前綴。basic 讀取同樣來源的 `使用者:密碼` 再編碼。機密只在執行端解析，值限 1–8192 個可列印 ASCII 字元。傳送認證要求 HTTPS，隔離測試允許 HTTP 的 127.0.0.1。
-- 驗證階段核對綁定與類型，每次執行前重新檢查所有步驟及機密。機密缺失、設定檔撤銷或目標變更會中止，回 500 BOXER_INVALID_CONFIG。現有格式缺少 OAuth2 Client Credentials 權杖端點及 mTLS 憑證配對規格，兩者均拒絕。環境變數由程序啟動時繼承，外部輪替須更新並重啟相關程序。
+- 省略 credentialRef 或使用 none 時不傳憑證。pass-through 僅轉送單一 Authorization。api-key 讀取 secretRef 指定的環境變數，預設送 X-API-Key，可指定 apikey、api-key 或 X- 開頭的英數及連字號標頭，排除 X-Forwarded 和 X-Kong- 前綴。basic 讀取同樣來源的 `使用者:密碼` 再編碼。機密只在執行端解析，以上標頭來源值限 1–8192 個可列印 ASCII 字元。傳送認證要求 HTTPS，隔離測試允許 HTTP 的 127.0.0.1。
+- 驗證階段核對綁定與類型，每次執行前重新檢查所有步驟及機密。機密缺失、設定檔撤銷或目標變更會中止，回 500 BOXER_INVALID_CONFIG。環境變數由程序啟動時繼承，外部輪替須更新並重啟相關程序。
+
+## D5 Go 執行端認證
+
+計畫只記錄 credentialRef。oauth2 與 mtls 的設定檔不可指定 header，secretRef 指向執行端的 JSON 環境變數。兩者一律要求 HTTPS，包含本機測試。使用系統信任根驗證伺服器，不跟隨重導。
+
+- oauth2 讀取 tokenURL、clientId、clientSecret 與選填的 scope。每次嘗試以 client_secret_basic 向權杖端點送出 client_credentials 表單，只接受 Bearer 權杖。換發與目標請求共用步驟逾時，派送前合計預扣兩次呼叫額度。
+- mtls 讀取 certPEM 與 keyPEM，解析配對後為每次執行的每個綁定建立獨立連線池。設定檔與計畫均不存放憑證內容。

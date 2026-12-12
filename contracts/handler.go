@@ -40,12 +40,12 @@ func NewHandler(input Plan) (http.Handler, error) {
 				failure(w, 400, "BOXER_INVALID_INPUT")
 				return
 			}
-			headers, err := authorize(p.Plan, r)
+			auth, err := authorize(p.Plan, r)
 			if err != nil {
 				failure(w, 500, "BOXER_INVALID_CONFIG")
 				return
 			}
-			body, err = p.execute(ctx, r, headers)
+			body, err = p.execute(ctx, r, auth)
 			if err != nil {
 				switch {
 				case errors.Is(err, errInput):
@@ -112,15 +112,22 @@ func encodeID(id string) (string, bool) {
 	return b.String(), true
 }
 
-func fetch(ctx context.Context, target string, headers http.Header) (json.RawMessage, error) {
+func fetch(ctx context.Context, target string, auth stepAuth) (json.RawMessage, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, err
 	}
-	if headers != nil {
-		req.Header = headers
+	if auth.header != nil {
+		req.Header = auth.header.Clone()
 	}
-	res, err := gatewayClient.Do(req)
+	if auth.oauth != nil {
+		token, err := auth.oauth.exchange(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	res, err := auth.client.Do(req)
 	if err != nil {
 		return nil, err
 	}

@@ -29,13 +29,13 @@ type execution struct {
 	ctx     context.Context
 	stop    context.CancelCauseFunc
 	id      string
-	headers []http.Header
+	auth    []stepAuth
 	calls   atomic.Int32
 	slots   chan struct{}
 	workers chan struct{}
 }
 
-func (p *executable) execute(parent context.Context, r *http.Request, headers []http.Header) (json.RawMessage, error) {
+func (p *executable) execute(parent context.Context, r *http.Request, auth []stepAuth) (json.RawMessage, error) {
 	ctx, stop := context.WithCancelCause(parent)
 	defer stop(nil)
 	id, _ := pathID(r)
@@ -48,7 +48,7 @@ func (p *executable) execute(parent context.Context, r *http.Request, headers []
 			}
 		}
 	}
-	x := execution{executable: p, ctx: ctx, stop: stop, id: id, headers: headers, slots: make(chan struct{}, 10), workers: make(chan struct{}, 9)}
+	x := execution{executable: p, ctx: ctx, stop: stop, id: id, auth: auth, slots: make(chan struct{}, 10), workers: make(chan struct{}, 9)}
 	body, err := x.respond(p.main)
 	if err != nil && ctx.Err() == nil && p.rescue != nil && !errors.Is(err, errInput) {
 		body, err = x.respond(p.rescue)
@@ -234,7 +234,7 @@ func (x *execution) call(n instruction, arg any, vars values) (any, error) {
 			}
 		}
 		var data json.RawMessage
-		data, err = x.attempt(target, x.headers[n.step], s.TimeoutMs)
+		data, err = x.attempt(target, x.auth[n.step], s.TimeoutMs)
 		if err == nil {
 			return decode(data)
 		}
@@ -265,7 +265,7 @@ func retryable(err error) bool {
 		errors.Is(err, syscall.ECONNREFUSED) || errors.As(err, &dns) && dns.IsTemporary
 }
 
-func (x *execution) attempt(target string, h http.Header, ms int) (json.RawMessage, error) {
+func (x *execution) attempt(target string, auth stepAuth, ms int) (json.RawMessage, error) {
 	select {
 	case x.slots <- struct{}{}:
 		defer func() { <-x.slots }()
@@ -275,7 +275,11 @@ func (x *execution) attempt(target string, h http.Header, ms int) (json.RawMessa
 	if err := context.Cause(x.ctx); err != nil {
 		return nil, err
 	}
-	if x.calls.Add(1) > 30 {
+	cost := int32(1)
+	if auth.oauth != nil {
+		cost++ // Reserve the token exchange and resource call together.
+	}
+	if x.calls.Add(cost) > 30 {
 		x.stop(errLimit)
 		return nil, errLimit
 	}
@@ -284,7 +288,7 @@ func (x *execution) attempt(target string, h http.Header, ms int) (json.RawMessa
 	}
 	ctx, cancel := context.WithTimeout(x.ctx, time.Duration(ms)*time.Millisecond)
 	defer cancel()
-	data, err := fetch(ctx, target, h)
+	data, err := fetch(ctx, target, auth)
 	if errors.Is(err, errBody) {
 		x.stop(err)
 	}

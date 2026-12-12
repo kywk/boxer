@@ -5,6 +5,7 @@ json.decode_invalid_numbers(false)
 json.decode_max_depth(64)
 local limit = 2000000
 
+local auth = require "kong.plugins.boxer.auth"
 local policy = require "kong.plugins.boxer.policy"
 
 local program = require "kong.plugins.boxer.program"
@@ -16,12 +17,14 @@ local function validate(plan)
   return ok
 end
 
-local function read(client, target, path, headers)
+local function read(client, target, request, token)
+  if target.ssl_client_cert and type(client.sock.setclientcert) ~= "function" then return nil end
   local ok, err = client:connect(target)
   if not ok then return nil, err end
   local res
-  res, err = client:request({ method = "GET", path = path, headers = headers })
+  res, err = client:request(request)
   if not res then return nil, err end
+  if token and res.status ~= 200 then return nil end
   if res.status == 204 then return json.null end
   if res.status == 502 or res.status == 503 or res.status == 504 then return nil, "retry" end
   if res.status < 200 or res.status >= 300 then return nil end
@@ -31,15 +34,21 @@ local function read(client, target, path, headers)
     if problem then return nil, problem end
     if not chunk then break end
     size = size + #chunk
-    if size > limit then return nil, "limit" end
+    if size > (token and 65536 or limit) then return nil, "limit" end
     chunks[#chunks + 1] = chunk
   end
-  return json.decode(table.concat(chunks))
+  local raw = table.concat(chunks)
+  local value = json.decode(raw)
+  if token then
+    if value and policy.unique(raw) then return auth.bearer(value) end
+    return nil
+  end
+  return value
 end
 
 -- Socket timeouts alone restart on each chunk. Race the whole call against one timer.
-local function fetch(target, path, headers, deadline, timeout)
-  local budget = math.min(timeout, deadline - ngx.now())
+local function fetch(target, request, deadline, token)
+  local budget = deadline - ngx.now()
   if budget <= 0 then return nil, "timeout" end
   local client = http.new()
   client:set_timeout(math.ceil(budget * 1000))
@@ -47,7 +56,7 @@ local function fetch(target, path, headers, deadline, timeout)
     ngx.sleep(budget)
     return nil, "timeout"
   end)
-  local call = ngx.thread.spawn(read, client, target, path, headers)
+  local call = ngx.thread.spawn(read, client, target, request, token)
   local ok, value, err = ngx.thread.wait(call, timer)
   ngx.thread.kill(timer)
   ngx.thread.kill(call)
@@ -132,17 +141,29 @@ local function invoke(ctx,n,vars)
   local attempts = program.number(s.maxAttempts,3,1)
   local delay = program.number(s.delayMs,1000,100)/1000
   local seconds = program.number(s.timeoutMs,3000,3000)/1000
+  local cost = call.token and 2 or 1
   for i=1,attempts do
     check(ctx)
-    if ctx.remaining == 0 then stop(ctx,exhausted) end
+    if ctx.remaining < cost then stop(ctx,exhausted) end
     if i > 1 then
       if ngx.now()+delay >= ctx.deadline then stop(ctx,timeout) end
       ngx.sleep(delay)
       check(ctx)
-      if ctx.remaining == 0 then stop(ctx,exhausted) end
+      if ctx.remaining < cost then stop(ctx,exhausted) end
     end
-    ctx.remaining = ctx.remaining - 1
-    local value, err = fetch(call.target,path,call.headers,ctx.deadline,seconds)
+    ctx.remaining = ctx.remaining - cost
+    local deadline = math.min(ctx.deadline, ngx.now()+seconds)
+    local headers = call.headers
+    if call.token then
+      local err
+      headers, err = fetch(call.token.target,call.token.request(),deadline,true)
+      check(ctx)
+      if not headers then
+        if err == "limit" then stop(ctx,exhausted) end
+        stop(ctx,err == "timeout" and timeout or upstream)
+      end
+    end
+    local value, err = fetch(call.target,{method="GET",path=path,headers=headers},deadline)
     check(ctx)
     if value ~= nil then return value end
     if err == "limit" then stop(ctx,exhausted) end

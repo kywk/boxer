@@ -39,14 +39,14 @@ func profiles() (map[string]profile, error) {
 }
 
 // With no request, check bindings without requiring control-plane access to secrets.
-func authorize(p Plan, r *http.Request) ([]http.Header, error) {
+func authorize(p Plan, r *http.Request) ([]stepAuth, error) {
 	if len(p.Steps) > 30 {
 		return nil, UnsupportedCapability
 	}
 	roots := approvedRoots()
 	ids := map[string]bool{}
 	var index map[string]profile
-	headers := make([]http.Header, len(p.Steps))
+	auth := make([]stepAuth, len(p.Steps))
 	for i, s := range p.Steps {
 		root := targetRoot(s.URL)
 		if !identifier.MatchString(s.ID) || ids[s.ID] || s.Method != "GET" || !roots[root] {
@@ -54,6 +54,7 @@ func authorize(p Plan, r *http.Request) ([]http.Header, error) {
 		}
 		ids[s.ID] = true
 		if s.CredentialRef == "" {
+			auth[i].client = gatewayClient
 			continue
 		}
 		var err error
@@ -68,17 +69,39 @@ func authorize(p Plan, r *http.Request) ([]http.Header, error) {
 		if err != nil || bound != root {
 			return nil, UnsupportedCapability
 		}
-		headers[i], err = pr.resolve(root, r)
+		auth[i], err = pr.bind(root, r)
 		if err != nil {
 			return nil, err
 		}
 	}
-	return headers, nil
+	return auth, nil
 }
 
 var loopback = regexp.MustCompile(`^http://127\.0\.0\.1(:[0-9]+)?$`)
 
-func (p profile) resolve(root string, r *http.Request) (http.Header, error) {
+type stepAuth struct {
+	header http.Header
+	client *http.Client
+	oauth  *oauthConfig
+}
+
+func (p profile) bind(root string, r *http.Request) (stepAuth, error) {
+	a := stepAuth{client: gatewayClient}
+	if p.Type == "oauth2" || p.Type == "mtls" {
+		if !strings.HasPrefix(root, "https://") || !envName.MatchString(p.SecretRef) || p.Header != "" {
+			return a, UnsupportedCapability
+		}
+		if r == nil {
+			return a, nil
+		}
+		return bindTLS(p.Type, []byte(os.Getenv(p.SecretRef)))
+	}
+	var err error
+	a.header, err = p.resolveHeader(root, r)
+	return a, err
+}
+
+func (p profile) resolveHeader(root string, r *http.Request) (http.Header, error) {
 	if p.Type != "none" && !strings.HasPrefix(root, "https://") && !loopback.MatchString(root) {
 		return nil, UnsupportedCapability
 	}

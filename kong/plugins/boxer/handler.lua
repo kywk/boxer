@@ -1,6 +1,6 @@
 local validate = require "kong.plugins.boxer.plan"
 local runtime = require "kong.plugins.boxer.runtime"
-local Boxer = { VERSION = "0.4.0", PRIORITY = 10 }
+local Boxer = { VERSION = "0.5.0", PRIORITY = 10 }
 
 function Boxer:access(conf)
   local route = kong.router.get_route()
