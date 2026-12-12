@@ -7,7 +7,17 @@ export interface Draft {
   draftVersion: number
   name: string
   trigger: { method: string; host: string; path: string }
-  steps: { id: string; operationRef: string }[]
+  steps: {
+    id: string
+    operationRef: string
+    optional?: boolean
+    fallback?: unknown
+    maxAttempts?: number
+    timeoutMs?: number
+    delayMs?: number
+  }[]
+  program?: unknown[]
+  onError?: unknown[]
   response: { status: number; headers: Record<string, string>; body: Record<string, string> }
 }
 export interface Revision { revision: number; planHash: string }
