@@ -8,6 +8,7 @@ import SimulationReport from './SimulationReport.vue'
 import { outputs, structure, type Block } from './instructions'
 import { isReference } from './expressions'
 import Pipeline from './Pipeline.vue'
+import TestCases from './TestCases.vue'
 import Release from './Release.vue'
 
 const props = defineProps<{
@@ -55,6 +56,8 @@ const sources = computed(() => {
     return available.value[i] ?? [root]
   })
 })
+const caseDirty = shallowRef(false)
+const caseBusy = shallowRef(false)
 const testing = shallowRef(false)
 const snapshot = computed(() => JSON.stringify([draft.value, customer.value, mocks.value, [...sequences.value]]))
 const saving = shallowRef(false)
@@ -65,7 +68,7 @@ type Run = ReturnType<typeof simulate>
 const result = shallowRef<Run>()
 const failure = shallowRef('')
 const trace = shallowRef<Run['trace']>([])
-const busy = computed(() => saving.value || locked.value || testing.value)
+const busy = computed(() => saving.value || locked.value || testing.value || caseBusy.value)
 const tested = shallowRef('')
 const field = shallowRef('')
 
@@ -177,10 +180,10 @@ async function save() {
   finally { saving.value = false }
 }
 function close() {
-  if (!dirty.value || confirm('放棄未儲存的變更並返回清單？')) emit('close')
+  if ((!dirty.value && !caseDirty.value) || confirm('放棄未儲存的變更並返回清單？')) emit('close')
 }
 function warn(event: BeforeUnloadEvent) {
-  if (dirty.value) event.preventDefault()
+  if (dirty.value || caseDirty.value) event.preventDefault()
 }
 window.addEventListener('beforeunload', warn)
 onUnmounted(() => window.removeEventListener('beforeunload', warn))
@@ -189,11 +192,11 @@ onUnmounted(() => window.removeEventListener('beforeunload', warn))
 <template>
   <div class="designer">
     <div class="tools row">
-      <button :disabled="saving || locked || testing" @click="close">← 端點</button>
+      <button :disabled="busy" @click="close">← 端點</button>
       <div class="grow"><h2>{{ draft.name }}</h2><code>{{ flow.flowId }}</code></div>
       <span>{{ active ? '線上 v' + active : '尚未發布' }}</span>
       <span class="badge">草稿 #{{ draft.draftVersion }} · {{ dirty ? '未儲存' : '已儲存' }}</span>
-      <button v-if="canEdit" class="primary" :disabled="saving || locked || testing || !tag || !dirty || !!problem" @click="save">
+      <button v-if="canEdit" class="primary" :disabled="busy || !tag || !dirty || !!problem" @click="save">
         {{ saving ? '儲存中…' : '儲存草稿' }}
       </button>
     </div>
@@ -210,12 +213,12 @@ onUnmounted(() => window.removeEventListener('beforeunload', warn))
           <p v-if="draft.program" class="notice">操作表只定義可用呼叫。執行順序由主流程決定，修改 ID 後請同步調整指令參照。</p>
           <datalist id="managed-sources"><option v-for="src in sources" :key="src" :value="src" /></datalist>
           <div class="row">
-            <select v-model="selection" class="grow" aria-label="跳至節點" :disabled="saving || locked || testing">
+            <select v-model="selection" class="grow" aria-label="跳至節點" :disabled="busy">
               <option :value="0">請求入口</option>
               <option v-for="(s, i) in draft.steps" :key="i" :value="i + 1">{{ i + 1 }} · {{ s.id }}</option>
               <option :value="draft.steps.length + 1">回應對應</option>
             </select>
-            <button v-if="canEdit" :disabled="saving || locked || testing || editing || draft.steps.length >= 30" @click="addStep">＋ 新增節點</button>
+            <button v-if="canEdit" :disabled="busy || editing || draft.steps.length >= 30" @click="addStep">＋ 新增節點</button>
           </div>
           <p v-if="problem" class="warning" role="alert">{{ problem }}</p>
         </section>
@@ -301,7 +304,9 @@ onUnmounted(() => window.removeEventListener('beforeunload', warn))
             <SimulationReport :run="result" :failure="failure" :trace="trace" />
           </template>
         </section>
-        <Release :base="base" :path="path" :draft="draft" :active="active" :dirty="dirty || saving" :invalid="!!problem" :testing="testing"
+        <TestCases v-if="canEdit" :path="path" :draft="draft" :dirty="dirty" :disabled="busy"
+          @busy="caseBusy = $event" @changed="caseDirty = $event" />
+        <Release :base="base" :path="path" :draft="draft" :active="active" :dirty="dirty || saving" :invalid="!!problem" :testing="testing || caseBusy"
           :can-edit="canEdit" :can-publish="canPublish" @activated="active = $event" @lock="locked = $event" />
       </aside>
     </div>

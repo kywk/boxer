@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { maskedJSON } from './testCases'
 import type { simulate } from './simulation'
 type Run = ReturnType<typeof simulate>
 defineProps<{ run?: Run; failure?: string; trace: Run['trace'] }>()
@@ -9,10 +10,10 @@ const results = { success: '成功', skipped: '略過', handled: '錯誤已處�
   <p v-if="failure" class="warning" role="alert">{{ failure }}</p>
   <template v-if="run">
     <details><summary>入口與呼叫紀錄 · {{ run.calls.length }} 次</summary>
-      <pre>{{ JSON.stringify({ request: run.request, calls: run.calls }, null, 2) }}</pre>
+      <pre>{{ maskedJSON({ request: run.request, calls: run.calls }) }}</pre>
     </details>
     <strong>回應輸出 · HTTP {{ run.response.status }}</strong>
-    <pre>{{ JSON.stringify(run.response, null, 2) }}</pre>
+    <pre>{{ maskedJSON(run.response) }}</pre>
   </template>
   <details v-if="trace.length" open>
     <summary>執行軌跡 · {{ trace.length }} 筆</summary>

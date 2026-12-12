@@ -24,9 +24,19 @@ export interface Revision { revision: number; planHash: string }
 export interface Deployment { deploymentId: string; revision: number; status: string; nodes?: unknown; error?: unknown }
 
 export const root = '/api/v1/workspaces'
-export async function request<T>(path: string, body?: unknown, headers: Record<string, string> = {}, method?: 'DELETE') {
+export class ApiError extends Error {
+  readonly status: number
+  readonly path: string
+  constructor(message: string, status: number, path: unknown) {
+    super(message)
+    this.status = status
+    this.path = typeof path === 'string' && /^[a-zA-Z0-9_.[\]-]{1,128}$/.test(path) ? path : ''
+  }
+}
+
+export async function request<T>(path: string, body?: unknown, headers: Record<string, string> = {}, method?: 'DELETE' | 'PUT') {
   const response = await fetch(path, body === undefined ? { cache: 'no-store', method } : {
-    method: headers['If-Match'] ? 'PUT' : 'POST',
+    method: method ?? (headers['If-Match'] ? 'PUT' : 'POST'),
     headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
   })
@@ -36,7 +46,7 @@ export async function request<T>(path: string, body?: unknown, headers: Record<s
       : response.status === 412
       ? '草稿已被其他人更新。本機修改仍保留，請先複製再重新載入。'
       : data?.message || '管理 API 無法使用，請確認服務已啟動。'
-    throw new Error([response.status, detail, data?.traceId, data?.issues?.length ? JSON.stringify(data.issues) : ''].join(' '))
+    throw new ApiError([response.status, detail, data?.traceId, data?.issues?.length ? JSON.stringify(data.issues) : ''].join(' '), response.status, data?.issues?.[0]?.path)
   }
   return { data: data as T, etag: response.headers.get('ETag') }
 }
