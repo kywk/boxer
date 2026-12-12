@@ -119,6 +119,7 @@ func (s *server) routes() http.Handler {
 	}
 	handle("GET "+root, "", s.listWorkspaces)
 	s.catalogRoutes(handle)
+	s.adoptionRoutes(handle)
 	handle("GET "+flows, "Viewer", s.listFlows)
 	handle("POST "+flows, "Developer", s.create)
 	handle("GET "+flowPath+"/draft", "Viewer", s.edit)

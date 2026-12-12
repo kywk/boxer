@@ -12,8 +12,8 @@ type binding struct {
 	Grant                        sql.NullString
 }
 
-// Re-resolve on every preview, publication and worker attempt. Lock grants until
-// enqueue or the Kong call completes, so revocation cannot pass an in-flight use.
+// Re-resolve on every preview, publication and worker attempt. Lock grants
+// through the current verification transaction. Recheck on deployment completion.
 func (s *server) compileCatalog(tx *sql.Tx, workspace, flow string, rev int64, d draft, previous *int64) (string, map[string]binding, error) {
 	if len(d.Steps) < 1 || len(d.Steps) > 30 {
 		return "", nil, invalid("steps")

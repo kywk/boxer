@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import KongInventory from './KongInventory.vue'
 import { computed, ref, onMounted } from 'vue'
 import { request, root, type Workspace, type Flow, type Draft, type Service } from './api'
 import Catalog from './Catalog.vue'
@@ -19,6 +20,25 @@ const busy = ref(false)
 const error = ref('')
 const creating = ref(false)
 const catalogOpen = ref(false)
+const inventory = ref(false)
+const plugin = ref('')
+const params = new URLSearchParams(location.search)
+
+function openBound(id: string) {
+  run(async () => {
+    const found = flows.value.find(f => f.flowId === id)
+    if (!found) throw new Error('目前工作區無法開啟此流程')
+    inventory.value = false
+    plugin.value = ''
+    await open(found)
+  })
+}
+
+async function logout() {
+  const result = await fetch('/api/v1/auth/logout', {method: 'POST'})
+  if (!result.ok) throw new Error('登出失敗')
+  location.assign('/')
+}
 const form = ref({ name: 'Overview', trigger: { method: 'GET', host: 'api.example.test', path: '/customers/{id}/overview' } })
 const dev = import.meta.env.DEV
 
@@ -31,6 +51,8 @@ async function run(action: () => Promise<void>) {
 }
 
 async function list() {
+  inventory.value = false
+  plugin.value = ''
   catalogOpen.value = false
   selected.value = undefined
   draft.value = undefined
@@ -38,9 +60,14 @@ async function list() {
   flows.value = []
   if (!spaces.value.length) {
     spaces.value = (await request<Workspace[]>(root)).data
-    workspaceId.value = spaces.value[0]?.id ?? ''
+    const desired = params.get('workspaceId')
+    workspaceId.value = spaces.value.find(w => w.id === desired)?.id ?? spaces.value[0]?.id ?? ''
+    if (desired && desired === workspaceId.value && params.has('pluginId')) {
+      plugin.value = params.get('pluginId') ?? ''
+    }
   }
   if (workspaceId.value) flows.value = (await request<Flow[]>(base.value + '/flows')).data
+  inventory.value = !!plugin.value
 }
 
 async function open(flow: Flow) {
@@ -72,6 +99,8 @@ onMounted(() => run(list))
         <option v-for="w in spaces" :key="w.id" :value="w.id">{{ w.name }}</option>
       </select>
       <span>{{ workspace?.role }}</span>
+      <a v-if="!workspace && !busy" href="/api/v1/auth/login">企業登入</a>
+      <button v-else-if="workspace && !dev" :disabled="busy" @click="run(logout)">登出</button>
       <span class="grow"></span>
       <small v-if="dev">本機開發模式</small>
       <a href="?prototype" target="_blank" rel="noopener">原型編輯器 ↗</a>
@@ -80,11 +109,14 @@ onMounted(() => run(list))
       <p class="eyebrow">WORKSPACE / {{ workspace?.name }}</p>
       <div class="row">
         <h1 class="grow">聚合端點</h1>
+        <button v-if="workspace" :disabled="busy" :aria-expanded="inventory" @click="inventory = !inventory; plugin = ''">Kong 路由</button>
         <button v-if="workspace" :disabled="busy" :aria-expanded="catalogOpen" @click="catalogOpen = !catalogOpen">服務目錄</button>
         <button v-if="canEdit" class="primary" :disabled="busy" @click="creating = true">＋ 新建端點</button>
       </div>
       <p v-if="busy" role="status">正在載入…</p>
       <div v-else-if="error" class="warning" role="alert">{{ error }} <button @click="run(list)">重新載入</button></div>
+      <KongInventory v-if="inventory && workspace" :key="base + plugin" :flows="flows" :base="base"
+        :plugin="plugin" :publish="['Publisher','Admin'].includes(workspace.role)" @open="openBound" />
       <Catalog v-if="catalogOpen && workspace" :key="base" :base="base" :admin="workspace.role === 'Admin'" />
       <form v-if="creating" class="card stack" @submit.prevent="run(create)">
         <h2>建立草稿</h2>

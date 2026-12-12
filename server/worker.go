@@ -93,7 +93,7 @@ func (s *server) runOne(ctx context.Context) error {
 	if err != nil && !errors.As(err, &issue) {
 		return err
 	}
-	if !allowed || in.Workspace != "demo" || j.actor == "local:demo" && !s.dev || err != nil || plan != in.Plan || contracts.PlanHash(plan) != in.PlanHash {
+	if !allowed || j.actor == "local:demo" && !s.dev || err != nil || plan != in.Plan || contracts.PlanHash(plan) != in.PlanHash {
 		// A resumed job may already have changed Kong. Keep it blocking.
 		status := "FAILED"
 		if j.attempt > 1 {
@@ -102,14 +102,17 @@ func (s *server) runOne(ctx context.Context) error {
 		tx.Rollback()
 		return s.finish(ctx, j, kongadmin.Result{Status: status})
 	}
+	// Never wait on proxy probes or reserve a second connection while holding grant locks.
+	if err = tx.Commit(); err != nil {
+		return err
+	}
 	in.Method, in.Host, in.Path = d.Trigger.Method, d.Trigger.Host, d.Trigger.Path
 	call, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	out, err := s.apply(call, *in)
+	out, err := s.applyWithAdoption(call, *in)
 	if err != nil || out.RouteID == "" || out.PluginID == "" || (out.Status != "ACTIVE" && out.Status != "PARTIAL") {
 		out.Status = "UNKNOWN"
 	}
-	tx.Rollback()
 	return s.finish(ctx, j, out)
 }
 
@@ -119,6 +122,20 @@ func (s *server) finish(ctx context.Context, j workItem, out kongadmin.Result) e
 		return err
 	}
 	defer tx.Rollback()
+	// A revocation racing a deployment must remain visible as an unresolved rollout.
+	if out.Status == "ACTIVE" {
+		var revoked bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM catalog_dependencies d
+ JOIN catalog_grants g ON g.id=d.grant_id
+ WHERE d.workspace=$1 AND d.flow=$2 AND d.revision=$3 AND g.status<>'ACTIVE')`,
+			j.input.Workspace, j.Flow, j.Revision).Scan(&revoked)
+		if err != nil {
+			return err
+		}
+		if revoked {
+			out.Status = "UNKNOWN"
+		}
+	}
 	// Fence stale workers after another process has taken the lease.
 	var revision int64
 	err = tx.QueryRowContext(ctx, `UPDATE deployments SET status=$4,lease_until=NULL
