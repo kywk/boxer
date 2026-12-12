@@ -1,3 +1,4 @@
+local auth = require "kong.plugins.boxer.auth"
 local json = require("cjson.safe").new()
 json.decode_array_with_array_mt(true)
 json.decode_invalid_numbers(false)
@@ -40,7 +41,7 @@ local function origin(raw)
     port = tonumber(suffix:sub(2))
     if port < 1 or port > 65535 then return end
   end
-  return root, { scheme = scheme, host = host, port = port, ssl_verify = true }
+  return root, { scheme = scheme, host = host, port = port, ssl_server_name = host, ssl_verify = true }
 end
 
 local allowed = { id=true, name=true, type=true, root=true, secretRef=true, header=true }
@@ -68,6 +69,13 @@ local function resolve(p, target, execute)
   if kind == "none" or kind == "pass-through" then
     if secret ~= "" or header ~= "" then return end
     if kind == "none" then return {} end
+  elseif kind == "oauth2" or kind == "mtls" then
+    if target.scheme ~= "https" or header ~= "" or not secret:match("^[%a_][%w_]*$") then return end
+    if not execute then return {} end
+    local binding = auth.prepare(p, target, origin, json, unique)
+    if not binding then return end
+    if kind == "oauth2" then return {}, binding end
+    return {}
   elseif kind == "basic" or kind == "api-key" then
     if not secret:match("^[%a_][%w_]*$") then return end
     if kind == "basic" then
@@ -121,15 +129,18 @@ local function prepare(steps, execute)
       if part == "{id}" and not capture then capture = true
       elseif not part:match("^[%w_-]+$") then return end
     end
-    local headers = {}
+    local headers, token = {}
     if s.credentialRef ~= nil then
       index = index or profiles()
       local p = index and index[s.credentialRef]
-      if not p or origin(p.root) ~= root then return end
-      headers = resolve(p, target, execute)
+      -- Never attach client identity to the shared allowlist entry.
+      local bound, isolated = origin(p and p.root)
+      if bound ~= root then return end
+      target = isolated
+      headers, token = resolve(p, target, execute)
       if not headers then return end
     end
-    calls[i] = { target=target, path=path, headers=headers, capture=capture }
+    calls[i] = { target=target, path=path, token=token, headers=headers, capture=capture }
   end
   return calls, ids
 end

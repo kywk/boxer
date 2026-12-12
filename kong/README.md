@@ -1,4 +1,4 @@
-# Boxer 共用外掛 0.4.0（D4 安全子集）
+# Boxer 共用外掛 0.5.0（D5 認證）
 
 只在預先隔離的 HTTP／HTTPS 專屬 Route 使用。每個 Route 綁一個 `boxer` 實例，禁止全域、Service、Consumer 與 Consumer Group 綁定。管理端仍須檢查 Route 歸屬、路徑衝突與授權政策。
 
@@ -78,3 +78,21 @@ paths: ['~/customers/(?<id>[^/]+)/overview$']
 - 每次 each 最多 20 項。另限制每次請求動態執行 10,000 條指令、所有 each 收集值合計 4,000,000 位元組，避免巢狀迭代放大資源用量。硬上限不走備援。未支援其他平行策略、任意程式碼、動態子流程或跨聚合端點預算傳遞。
 
 完整 smoke 在隔離 Kong 載入 D4 路由，另以獨立 OpenResty 程序及模擬 HTTP 回應檢查重試、錯誤分支、派送次數、並行與靜態拒絕。尚未驗證跨引擎一致性、用戶端中斷取消及正式壓測。
+
+## D5 OAuth2 與 mTLS
+
+1. 在設定驗證節點與執行節點保留 D3 的根網址白名單與 `BOXER_CREDENTIAL_PROFILES`。以下為設定檔陣列範例。兩種設定都只接受 HTTPS，回環位址也相同。計畫只用 `credentialRef` 指向設定檔 id，禁止加入 secretRef、header 或機密。
+2. 僅在執行節點由機密管理服務注入對應的環境變數，並在 Nginx 主區段保留 `env ORDERS_OAUTH;`、`env LEDGER_TLS;`。每個變數存一份 JSON 物件，欄位均為字串，禁止重複鍵與額外欄位。請勿跨類型共用變數或將值傳入命令列、設定檔與日誌。停用 HTTP 除錯輸出，限制環境與程序檢視權限。
+3. 在執行節點掛載信任的 CA 憑證包，將 `KONG_LUA_SSL_TRUSTED_CERTIFICATE` 指向該檔案，確認鏈深度足夠。僅允許連至核准的授權伺服器及資源主機。使用上述 Kong 3.10 映像內建的 resty.http 及支援 setclientcert 的 OpenResty。更新後重啟所有 worker，以隔離探測核對版本與身分。回退前先停用或換回不引用這兩種設定的計畫，再降版及撤除機密。
+
+```json
+[
+  {"id":"orders","name":"訂單查詢","type":"oauth2","root":"https://orders.example.test","secretRef":"ORDERS_OAUTH"},
+  {"id":"ledger","name":"帳務查詢","type":"mtls","root":"https://ledger.example.test","secretRef":"LEDGER_TLS"}
+]
+```
+
+- `ORDERS_OAUTH` 需要 `tokenURL`、`clientId`、`clientSecret`，可選 `scope`（空格分隔）。tokenURL 由管理者核准，可與資源主機不同，使用 HTTPS 絕對網址及固定路徑，不接受使用者資訊、查詢、片段或百分比編碼。每次嘗試以 client_secret_basic 和 client_credentials 取得 Bearer，僅接受 HTTP 200、最多 64 KiB 的 JSON。取權杖失敗即中止，禁止重導、匿名降級及轉送入口標頭。權杖不快取，取權杖與 GET 共用一次逾時，合計預扣兩次派送。
+- `LEDGER_TLS` 需要 `certPEM`（用戶端憑證在前，後接中繼鏈）及 `keyPEM`（配對且未加密的私鑰），以 JSON 的 `\n` 表示換行。連線池按根網址、設定檔及憑證摘要隔離，呼叫結束關閉連線。兩種模式皆驗證服務端憑證與主機名。
+
+執行 `sh kong/tests/auth.sh` 在無外網的一次性容器內建立短期測試 CA，使用獨立 resty 程序、模擬 Kong 入口及真實 TLS 回環服務。涵蓋取權杖、雙向握手、同主機身分隔離與錯誤拒絕。未涵蓋正式節點的環境注入及外部身分服務。
