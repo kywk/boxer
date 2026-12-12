@@ -79,3 +79,7 @@ python3 -B lab/managed.py
 瀏覽器驗收可在上述 `--hold` 暫停期間，於 frontend 啟動 `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort`。在可解析 Playwright 且已安裝 Chromium、WebKit 的環境執行 `node lab/editor.cjs`。測試會檢查原生表單高度、開啟 Overview、模擬與預覽，不會按下確認發布。
 
 若 8081 已使用，請在啟動實驗與 Vite 的兩個終端同時指定相同的 BOXER_LAB_PORT，例如 19471。遇到節點尚未同步時，測試最多對原作業發出兩次 reconcile 查證，仍未生效則驗收失敗。
+
+## Hybrid 雙節點演練
+
+執行 `python3 -B lab/hybrid.py`，需本機有 OpenSSL。測試建立只用一天的暫時共用叢集憑證，透過唯讀掛載連接一個控制平面與兩個資料平面。兩個 DP 都取得第一版後，停止 B 並修改設定，驗證 A 的新結果與 B 重啟後的同步。最後關閉 CP，檢查兩個 DP 仍可回應。此案例使用固定回應，不涵蓋工作區授權或受管發布。部署參數依 [Kong Hybrid 設定](https://developer.konghq.com/gateway/configuration/)。

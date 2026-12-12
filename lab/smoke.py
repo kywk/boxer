@@ -84,7 +84,7 @@ def api(path, data=None, **kwargs):
     return body
 
 
-def boot(boxer, gateway_url=None):
+def boot(boxer, gateway_url=None, *, hybrid_certs=None):
     def publish(p):
         return ("-p", f"127.0.0.1::{p}")
 
@@ -95,8 +95,8 @@ def boot(boxer, gateway_url=None):
           command=("-p", "/tmp/", "-c", "/tmp/mock.conf", "-g", "daemon off;"))
     wait(lambda: subprocess.call(["docker", "exec", containers["db"], "pg_isready",
                                   "-q", "-U", "kong", "-h", "127.0.0.1"]) == 0, "postgres")
-    opts = ["-e", "KONG_PG_HOST=db", "-e", "KONG_PG_PASSWORD", "-e", "KONG_ANONYMOUS_REPORTS=off",
-            "-e", "KONG_NGINX_WORKER_PROCESSES=1", "-e", "KONG_ROLE=traditional"]
+    opts = ["-e", "KONG_ANONYMOUS_REPORTS=off", "-e", "KONG_NGINX_WORKER_PROCESSES=1"]
+    database = ["-e", "KONG_PG_HOST=db", "-e", "KONG_PG_PASSWORD"]
     if gateway_url:
         opts += ["-e", "BOXER_GATEWAY_URL=" + gateway_url, "-e", "KONG_NGINX_MAIN_ENV=BOXER_GATEWAY_URL"]
     if os.getenv("KONG_LICENSE_DATA"):
@@ -104,11 +104,23 @@ def boot(boxer, gateway_url=None):
     if boxer:
         opts += ["-v", f"{PLUGIN}:/usr/local/share/lua/5.1/kong/plugins/boxer:ro",
                  "-e", "KONG_PLUGINS=bundled,boxer"]
-    start("migration", KONG, *opts, command=("kong", "migrations", "bootstrap"))
+    start("migration", KONG, *opts, *database, command=("kong", "migrations", "bootstrap"))
     if docker("wait", containers["migration"]) != "0":
         raise RuntimeError("bootstrap failed")
+    if hybrid_certs:
+        opts.extend(["-v", f"{hybrid_certs}:/tmp/cluster:ro", "-e", "KONG_CLUSTER_MTLS=shared",
+                     "-e", "KONG_CLUSTER_CERT=/tmp/cluster/cluster.crt",
+                     "-e", "KONG_CLUSTER_CERT_KEY=/tmp/cluster/cluster.key"])
+        start("cp", KONG, *opts, *database, *publish(8001), "-e", "KONG_ROLE=control_plane",
+              "-e", "KONG_ADMIN_LISTEN=0.0.0.0:8001", "-e", "KONG_CLUSTER_LISTEN=0.0.0.0:8005")
+        wait(lambda: request("/", node="cp")[0] == 200, "control plane", 30)
+        for node in "ab":
+            start(node, KONG, *opts, *publish(8000), "-e", "KONG_ROLE=data_plane",
+                  "-e", "KONG_DATABASE=off", "-e", "KONG_CLUSTER_CONTROL_PLANE=cp:8005",
+                  "-e", "KONG_CLUSTER_TELEMETRY_ENDPOINT=cp:8006")
+        return
     for node in "ab":
-        start(node, KONG, *opts, *publish(8000), *publish(8001), *publish(8002),
+        start(node, KONG, *opts, *database, *publish(8000), *publish(8001), *publish(8002),
               "-e", "KONG_ADMIN_LISTEN=0.0.0.0:8001", "-e", "KONG_ADMIN_GUI_LISTEN=0.0.0.0:8002")
     for node in "ab":
         wait(lambda: request("/", node=node)[0] == 200, node)
