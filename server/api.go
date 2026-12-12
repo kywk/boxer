@@ -134,7 +134,10 @@ func (s *server) routes() http.Handler {
 	handle("GET "+flowPath+"/revisions", "Viewer", s.revisions)
 	handle("POST "+flowPath+"/validate", "Developer", s.publish)
 	handle("POST "+flowPath+"/deployments", "Publisher", s.publish)
-	handle("GET "+deploymentPath, "Viewer", s.progress)
+	handle("POST "+flowPath+"/disable", "Publisher", s.disable)
+	handle("GET "+flowPath, "Viewer", s.binding)
+	handle("GET "+base+"/audit-events", "Admin", s.auditEvents)
+	handle("GET "+deploymentPath, "Viewer", s.operation)
 	handle("POST "+deploymentPath+"/reconcile", "Publisher", s.reconcile)
 	return http.NewCrossOriginProtection().Handler(mux)
 }
@@ -151,7 +154,7 @@ func (s *server) listWorkspaces(w http.ResponseWriter, r request) error {
 	return s.list(w, r, `SELECT id,name,role FROM workspaces w JOIN memberships m ON w.id=m.workspace WHERE actor=$1 ORDER BY id`, r.actor)
 }
 func (s *server) listFlows(w http.ResponseWriter, r request) error {
-	return s.list(w, r, `SELECT id AS "flowId",draft->>'name' AS name,active AS "activeRevision" FROM flows WHERE workspace=$1 ORDER BY name,id`, r.workspace)
+	return s.list(w, r, `SELECT id AS "flowId",draft->>'name' AS name,active AS "activeRevision",disabled_revision AS "disabledRevision" FROM flows WHERE workspace=$1 ORDER BY name,id`, r.workspace)
 }
 func (s *server) revisions(w http.ResponseWriter, r request) error {
 	var exists bool

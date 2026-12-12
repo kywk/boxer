@@ -15,6 +15,9 @@ import (
 )
 
 type Input struct {
+	Disable, Restore                                bool
+	Accepted                                        func(Result) error
+	Evidence                                        *[]Observation
 	Fingerprint                                     string
 	Workspace, FlowID, Method, Host, Path           string
 	Plan, PlanHash, RouteID, PluginID, PreviousHash string
@@ -209,6 +212,17 @@ func Apply(ctx context.Context, in Input) (Result, error) {
 	if err != nil {
 		return out, err
 	}
+	if in.Disable || in.Restore {
+		if adopted || in.RouteID == "" || in.PluginID == "" || in.PreviousHash == "" || in.Disable && in.Restore {
+			return out, errInvalid
+		}
+		if in.Disable {
+			if in.PlanHash != in.PreviousHash {
+				return out, ErrDrift
+			}
+			return a.disable(ctx, in, r, out)
+		}
+	}
 	if r.ID == "" {
 		stage := want
 		stage.Paths = []string{isolated}
@@ -230,7 +244,7 @@ func Apply(ctx context.Context, in Input) (Result, error) {
 	}
 	out.RouteID = r.ID
 	staged := r.Paths[0] == isolated
-	if staged && in.PreviousHash != "" {
+	if staged && in.PreviousHash != "" && !in.Restore {
 		return out, ErrDrift
 	}
 	if !adopted {
@@ -253,6 +267,9 @@ func Apply(ctx context.Context, in Input) (Result, error) {
 			return out, errAdmin
 		}
 	} else if p.Config != desired {
+		if in.Restore && !staged {
+			return out, ErrDrift
+		}
 		if p.Config.Hash != in.PreviousHash {
 			return out, ErrDrift
 		}
@@ -304,6 +321,5 @@ func Apply(ctx context.Context, in Input) (Result, error) {
 			return out, err
 		}
 	}
-	out.Status = a.probe(ctx, in)
-	return out, nil
+	return a.confirm(ctx, in, out)
 }

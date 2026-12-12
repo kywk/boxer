@@ -107,3 +107,10 @@ CREATE TABLE IF NOT EXISTS test_cases (
     PRIMARY KEY (workspace,flow,id),
     FOREIGN KEY (workspace,flow) REFERENCES flows ON DELETE CASCADE
 );
+
+ALTER TABLE flows ADD COLUMN IF NOT EXISTS disabled_revision bigint;
+ALTER TABLE deployments ADD COLUMN IF NOT EXISTS operation text NOT NULL DEFAULT 'PUBLISH';
+ALTER TABLE deployments ADD COLUMN IF NOT EXISTS observations jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE deployment_events ADD COLUMN IF NOT EXISTS event_id bigint GENERATED ALWAYS AS IDENTITY;
+ALTER TABLE deployment_events ADD COLUMN IF NOT EXISTS observations jsonb NOT NULL DEFAULT '[]';
+CREATE UNIQUE INDEX IF NOT EXISTS deployment_event_cursor ON deployment_events(workspace,event_id);
