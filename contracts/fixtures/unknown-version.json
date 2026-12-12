@@ -1,0 +1,7 @@
+{
+  "name": "boxer",
+  "config": {
+    "plan": "{\"planVersion\":2,\"flowId\":\"hello\",\"revision\":1,\"steps\":[],\"response\":{\"status\":200,\"body\":{\"ok\":true}}}",
+    "plan_hash": "4e07a7509089be8075b1f60c04296ff4956533284984762d93ebfd7b50306bc6"
+  }
+}
