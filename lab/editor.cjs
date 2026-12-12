@@ -11,7 +11,7 @@ async function verify(engine) {
     page.on('pageerror', error => errors.push(error.message))
     await page.goto('http://127.0.0.1:5173/')
     await page.getByRole('button', { name: /新建端點/ }).click()
-    const method = page.getByLabel('方法', { exact: true })
+    const method = page.getByRole('combobox', { name: '方法' })
     await method.focus()
     await page.keyboard.press('Tab')
     const heights = await page.locator('form .row label :is(input,select)').evaluateAll(

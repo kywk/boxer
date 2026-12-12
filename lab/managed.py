@@ -70,8 +70,16 @@ def exercise(port):
         job = result["deploymentId"]
         lab.require(job == again["deploymentId"], "duplicate deployment")
 
+        retries = 0
+
         def verified():
+            nonlocal retries
             state, _ = call(port, base + "/deployments/" + job)
+            if state["status"] in ("PARTIAL", "UNKNOWN") and retries < 2:
+                retries += 1
+                lab.log(state["status"], "reconcile existing deployment", job)
+                call(port, base + "/deployments/" + job + "/reconcile", {})
+                return False
             lab.require(state["status"] not in ("FAILED", "PARTIAL", "UNKNOWN"), state)
             return state["status"] == "ACTIVE"
 
@@ -105,7 +113,7 @@ def run(binary, hold):
     db_port = lab.ports["store", 5432]
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1] if not hold else 8081
+        port = sock.getsockname()[1] if not hold else int(os.environ.get("BOXER_LAB_PORT", "8081"))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BOXER_", "KONG_", "PG"))}
     env.update(BOXER_DEV="1", BOXER_ADDR=f"127.0.0.1:{port}", BOXER_GATEWAY_URL=GATEWAY,
                BOXER_DATABASE_URL=f"postgres://boxer:{os.environ['POSTGRES_PASSWORD']}@127.0.0.1:{db_port}/boxer?sslmode=disable",

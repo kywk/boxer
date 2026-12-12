@@ -77,3 +77,5 @@ python3 -B lab/managed.py
 本案例使用顯式開發模式、預設 Kong 工作區與模擬後端，無法證明企業工作區隔離、正式身分授權及 Hybrid 行為。只在隔離開發機執行。
 
 瀏覽器驗收可在上述 `--hold` 暫停期間，於 frontend 啟動 `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort`。在可解析 Playwright 且已安裝 Chromium、WebKit 的環境執行 `node lab/editor.cjs`。測試會檢查原生表單高度、開啟 Overview、模擬與預覽，不會按下確認發布。
+
+若 8081 已使用，請在啟動實驗與 Vite 的兩個終端同時指定相同的 BOXER_LAB_PORT，例如 19471。遇到節點尚未同步時，測試最多對原作業發出兩次 reconcile 查證，仍未生效則驗收失敗。

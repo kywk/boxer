@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath } from 'url'
 
@@ -9,7 +9,7 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      '/api/v1': 'http://127.0.0.1:8081',
+      '/api/v1': 'http://127.0.0.1:' + (Number(loadEnv('development', '.', 'BOXER_LAB_PORT').BOXER_LAB_PORT) || 8081),
       '/api/codegen': 'http://localhost:8080',
     },
   },
