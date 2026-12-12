@@ -43,7 +43,7 @@ func report(w http.ResponseWriter, err error) {
 	}
 	issues := []object{}
 	if p.path != "" {
-		issues = append(issues, object{"nodeId": "", "path": p.path, "code": "INVALID", "message": "欄位不符合 D2 合約"})
+		issues = append(issues, object{"nodeId": "", "path": p.path, "code": "INVALID", "message": "欄位不符合合約"})
 	}
 	reply(w, p.status, object{"code": fmt.Sprintf("HTTP_%d", p.status), "message": p.Error(), "traceId": rand.Text(), "issues": issues})
 }
@@ -118,9 +118,7 @@ func (s *server) routes() http.Handler {
 		})
 	}
 	handle("GET "+root, "", s.listWorkspaces)
-	handle("GET "+base+"/services", "Viewer", func(w http.ResponseWriter, r request) error {
-		return reply(w, 200, []object{{"id": "customers", "name": "Customers", "operations": operations}})
-	})
+	s.catalogRoutes(handle)
 	handle("GET "+flows, "Viewer", s.listFlows)
 	handle("POST "+flows, "Developer", s.create)
 	handle("GET "+flowPath+"/draft", "Viewer", s.edit)
@@ -164,6 +162,10 @@ func (s *server) create(w http.ResponseWriter, r request) error {
 		return err
 	}
 	d := draft{1, body.Name, body.Trigger, []step{{"customer", "customer"}, {"policies", "policies"}}, response{200, map[string]string{"X-Boxer-Test": "overview"}, map[string]string{"customer": "$customer", "policies": "$policies.items"}}}
+	if r.workspace != "demo" {
+		d.Steps = []step{}
+		d.Response.Body = map[string]string{}
+	}
 	if !d.validEndpoint() {
 		return invalid("trigger")
 	}
