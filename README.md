@@ -1,8 +1,15 @@
 # Boxer — API Gateway Low-Code Editor
 
-視覺化 API Gateway 流程編輯器，透過拖拉節點設計 API 組合邏輯，自動生成可部署的 Go HTTP handler 或 Kong Plugin (Lua)。
+視覺化 API Gateway 流程編輯器，透過拖拉節點設計 API 組合邏輯，目前原型可產生 Go HTTP Handler 或 Lua 模組。受管發布與共用 Kong 外掛仍在設計階段。
 
-## 架構
+## 地端 Kong 整合開工文件
+
+從 [系統規格與需求追溯](docs/spec-design.md) 開始，依 [架構流程圖](docs/architecture.md)、[分批實作與任務分工](docs/implementation-plan.md)、[驗收與維運](docs/validation.md) 推進。
+
+- [編輯器操作](docs/editor-spec.md) · [管理服務與 API](docs/control-plane-spec.md) · [執行語意與相容性](docs/runtime-spec.md)
+- [領域名詞](GLOSSARY.md) · [架構決策](docs/adr/) · [現有 IR v1](docs/ir-spec.md)
+
+## 目前原型架構
 
 ```
 ┌──────────────────────────────────────┐
@@ -18,8 +25,8 @@
            │ codegen service / CLI
     ┌──────┴──────┐
     ▼             ▼
-Go Handler    Kong Plugin (Lua)
-                  + kong.yaml (decK)
+Go Handler    Lua 模組
+                  + kong.yaml 範例（CLI）
 ```
 
 ## 快速開始
@@ -52,9 +59,9 @@ cd codegen
 # IR → Go handler
 go run ./cmd/main.go -input testdata/flow-user-profile.json -target golang -output handler.go
 
-# IR → Kong Plugin Lua + kong.yaml
+# IR → Lua 模組 + kong.yaml 範例
 go run ./cmd/main.go -input testdata/flow-user-profile.json -target kong -output handler.lua -deck
-# → handler.lua + kong.yaml（可直接 deck sync -s kong.yaml）
+# → handler.lua + kong.yaml（需補齊外掛入口、安裝包及環境設定後另行驗證）
 ```
 
 ### Demo Server（E2E 驗證）
@@ -65,7 +72,9 @@ go run ./demo -input testdata/flow-user-profile.json -mock testdata/mock-user-vi
 curl "http://localhost:9090/api/user/?userId=42"
 ```
 
-## 節點類型
+## 節點類型（IR v1 設計）
+
+下表列出格式可表達的功能。原型在不同目標的執行支援度有差異，詳見[執行規格](docs/runtime-spec.md)。
 
 | 節點 | 用途 | Handle |
 |------|------|--------|
@@ -125,7 +134,7 @@ boxer/
 
 ## 設計決策
 
-詳見 `docs/history/2016-04-05-init/spec-design.md` 第十節「設計決策」。
+現行決策見 [ADR](docs/adr/)，初期方案保留於[歷史設計文件](docs/history/2016-04-05-init/spec-design.md)。
 
 ## License
 
