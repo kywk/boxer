@@ -37,6 +37,7 @@ type Plan struct {
 
 // Step identifies an approved operation.
 type Step struct {
+	NestedFlowID  string          `json:"nestedFlowId,omitempty"`
 	ID            string          `json:"id"`
 	Method        string          `json:"method"`
 	URL           string          `json:"url"`

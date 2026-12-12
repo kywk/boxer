@@ -30,12 +30,14 @@ type execution struct {
 	stop    context.CancelCauseFunc
 	id      string
 	auth    []stepAuth
+	budget  budget
+	key     []byte
 	calls   atomic.Int32
 	slots   chan struct{}
 	workers chan struct{}
 }
 
-func (p *executable) execute(parent context.Context, r *http.Request, auth []stepAuth) (json.RawMessage, error) {
+func (p *executable) execute(parent context.Context, r *http.Request, auth []stepAuth, b budget, key []byte) (json.RawMessage, error) {
 	ctx, stop := context.WithCancelCause(parent)
 	defer stop(nil)
 	id, _ := pathID(r)
@@ -48,7 +50,7 @@ func (p *executable) execute(parent context.Context, r *http.Request, auth []ste
 			}
 		}
 	}
-	x := execution{executable: p, ctx: ctx, stop: stop, id: id, auth: auth, slots: make(chan struct{}, 10), workers: make(chan struct{}, 9)}
+	x := execution{executable: p, budget: b, key: key, ctx: ctx, stop: stop, id: id, auth: auth, slots: make(chan struct{}, 10), workers: make(chan struct{}, 9)}
 	body, err := x.respond(p.main)
 	if err != nil && ctx.Err() == nil && p.rescue != nil && !errors.Is(err, errInput) {
 		body, err = x.respond(p.rescue)
@@ -234,7 +236,7 @@ func (x *execution) call(n instruction, arg any, vars values) (any, error) {
 			}
 		}
 		var data json.RawMessage
-		data, err = x.attempt(target, x.auth[n.step], s.TimeoutMs)
+		data, err = x.attempt(target, x.auth[n.step], s)
 		if err == nil {
 			return decode(data)
 		}
@@ -265,7 +267,7 @@ func retryable(err error) bool {
 		errors.Is(err, syscall.ECONNREFUSED) || errors.As(err, &dns) && dns.IsTemporary
 }
 
-func (x *execution) attempt(target string, auth stepAuth, ms int) (json.RawMessage, error) {
+func (x *execution) attempt(target string, auth stepAuth, s Step) (json.RawMessage, error) {
 	select {
 	case x.slots <- struct{}{}:
 		defer func() { <-x.slots }()
@@ -279,16 +281,39 @@ func (x *execution) attempt(target string, auth stepAuth, ms int) (json.RawMessa
 	if auth.oauth != nil {
 		cost++ // Reserve the token exchange and resource call together.
 	}
-	if x.calls.Add(cost) > 30 {
+	var child budget
+	if s.NestedFlowID != "" {
+		child.depth = x.budget.depth + 1
+		switch child.depth {
+		case 2:
+			child.limit = childCalls
+		case 3:
+			child.limit = grandchildCalls
+		default:
+			x.stop(errLimit)
+			return nil, errLimit
+		}
+		cost += child.limit
+	}
+	if x.calls.Add(cost) > x.budget.limit {
 		x.stop(errLimit)
 		return nil, errLimit
 	}
+	ms := s.TimeoutMs
 	if ms == 0 {
 		ms = 3000
 	}
 	ctx, cancel := context.WithTimeout(x.ctx, time.Duration(ms)*time.Millisecond)
 	defer cancel()
-	data, err := fetch(ctx, target, auth)
+	var signature string
+	if s.NestedFlowID != "" {
+		child.deadline, _ = ctx.Deadline()
+		if child.deadline.UnixMilli() <= time.Now().UnixMilli() {
+			return nil, context.DeadlineExceeded
+		}
+		signature = signedBudget(x.key, s.NestedFlowID, child)
+	}
+	data, err := fetch(ctx, target, auth, signature)
 	if errors.Is(err, errBody) {
 		x.stop(err)
 	}

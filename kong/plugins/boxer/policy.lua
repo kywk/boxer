@@ -1,3 +1,4 @@
+local budget = require "kong.plugins.boxer.budget"
 local auth = require "kong.plugins.boxer.auth"
 local json = require("cjson.safe").new()
 json.decode_array_with_array_mt(true)
@@ -66,6 +67,7 @@ local function resolve(p, target, execute)
   local kind, name = p.type, "Authorization"
   if kind ~= "none" and target.scheme ~= "https" and target.host ~= "127.0.0.1" then return end
   local secret, header = p.secretRef or "", p.header or ""
+  if secret == "BOXER_NESTING_KEY" then return end
   if kind == "none" or kind == "pass-through" then
     if secret ~= "" or header ~= "" then return end
     if kind == "none" then return {} end
@@ -83,7 +85,7 @@ local function resolve(p, target, execute)
     else
       name = header ~= "" and header or "X-API-Key"
       local lower = name:lower()
-      if #name > 64 or lower:match("^x%-forwarded") or lower:match("^x%-kong%-")
+      if lower == budget.header:lower() or #name > 64 or lower:match("^x%-forwarded") or lower:match("^x%-kong%-")
          or (lower ~= "apikey" and lower ~= "api-key" and not lower:match("^x%-[%w-]+$")) then return end
     end
   else return end
@@ -105,15 +107,16 @@ local function resolve(p, target, execute)
 end
 
 local fields = { id=true, method=true, url=true, credentialRef=true, optional=true, fallback=true,
-                 maxAttempts=true, timeoutMs=true, delayMs=true }
+                 nestedFlowId=true, maxAttempts=true, timeoutMs=true, delayMs=true }
 local function prepare(steps, execute)
   if #steps > 30 then return end
   local roots, ids, calls, index = {}, {}, {}
   local function add(raw)
     local root, target = origin((raw:gsub("^ +",""):gsub(" +$","")))
     if root then roots[root] = target end
+    return root
   end
-  add(os.getenv("BOXER_GATEWAY_URL") or "")
+  local gateway_root = add(os.getenv("BOXER_GATEWAY_URL") or "")
   for raw in (os.getenv("BOXER_DIRECT_ROOTS") or ""):gmatch("[^,]+") do add(raw) end
   for i,s in ipairs(steps) do
     if type(s) ~= "table" or type(s.id) ~= "string" or #s.id > 64
@@ -124,6 +127,11 @@ local function prepare(steps, execute)
     local root, path = s.url:match("^(https?://[^/]+)(/.*)$")
     local target = roots[root]
     if not target or path:find("//",1,true) or path:sub(-1) == "/" then return end
+    if s.nestedFlowId ~= nil and
+       (os.getenv("BOXER_NESTING_ENABLED") ~= "1" or not budget.target(s.nestedFlowId)
+        or root ~= gateway_root or (target.scheme ~= "https" and target.host ~= "127.0.0.1")) then
+      return
+    end
     local capture = false
     for part in path:gmatch("[^/]+") do
       if part == "{id}" and not capture then capture = true

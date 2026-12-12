@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { request, type Service, type Profile } from './api'
 
 const props = defineProps<{ base: string; admin: boolean }>()
+const emit = defineEmits<{ changed: [boolean]; busy: [boolean] }>()
 const services = ref<Service[]>([])
 const profiles = ref<Profile[]>([])
 const profileError = ref('')
@@ -20,6 +21,18 @@ const error = ref('')
 const notice = ref('')
 const report = ref<unknown>()
 
+const editingService = computed(() => !!(spec.value || operation.value.id || operation.value.path || grant.value.operationId))
+const changed = computed(() => editingService.value || !!(service.value.id || service.value.name ||
+  service.value.root || service.value.credentialRef || grant.value.workspaceId || grantId.value))
+watch(changed, value => emit('changed', value))
+watch(busy, value => emit('busy', value))
+function choose(select: HTMLSelectElement) {
+  if (editingService.value && !confirm('切換服務將清除未送出的操作、授權選項與規格，繼續？')) {
+    select.value = serviceId.value
+    return
+  }
+  serviceId.value = select.value
+}
 watch([serviceId, spec], () => { preview.value = undefined })
 watch(serviceId, () => {
   spec.value = ''
@@ -50,7 +63,7 @@ async function register() {
     credentialRef: credentialRef || undefined })
   notice.value = '已登錄服務 ' + name
   service.value = { id: '', name: '', mode: 'gateway', root: '', credentialRef: '' }
-  await load(id)
+  await load(editingService.value ? serviceId.value : id)
 }
 async function add() {
   const path = operation.value.path
@@ -74,6 +87,7 @@ async function importSpec(apply: boolean) {
     preview.value = data
     return
   }
+  spec.value = ''
   report.value = data
   notice.value = '已套用匯入結果。'
   await load()
@@ -130,7 +144,7 @@ onMounted(() => run(async () => {
       </form>
     </details>
     <label v-if="services.length">選擇服務
-      <select v-model="serviceId">
+      <select :value="serviceId" @change="choose($event.target as HTMLSelectElement)">
         <option v-for="s in services" :key="s.id" :value="s.id">{{ s.name }} · {{ s.id }}</option>
       </select>
     </label>

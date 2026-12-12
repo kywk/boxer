@@ -17,6 +17,7 @@ type block []instruction
 type instruction struct {
 	op, id            string
 	step, concurrency int
+	reserved          int
 	expr, yield       expression
 	branches          []block
 	cases             map[string]int
@@ -140,6 +141,9 @@ func (c *compiler) compileNode(m values, names scope, depth int) (instruction, b
 			return n, false
 		}
 		step := c.plan.Steps[n.step]
+		if step.NestedFlowID != "" {
+			n.reserved = childCalls
+		}
 		if v, has := m["arg"]; has {
 			n.expr, ok = parseExpr(v, names)
 			if !ok || !n.expr.accepts(text) || !strings.Contains(step.URL, "{id}") {
@@ -287,7 +291,7 @@ func (b block) minimumCalls(lengths map[string]int) int {
 	for _, n := range b {
 		switch n.op {
 		case "call":
-			total++
+			total += 1 + n.reserved
 			if len(n.branches) > 0 && n.branches[0].minimumCalls(maps.Clone(lengths)) > 30 {
 				return 31
 			}

@@ -1,3 +1,4 @@
+local nesting = require "kong.plugins.boxer.budget"
 local http = require "resty.http"
 local json = require("cjson.safe").new()
 json.decode_array_with_array_mt(true)
@@ -141,7 +142,8 @@ local function invoke(ctx,n,vars)
   local attempts = program.number(s.maxAttempts,3,1)
   local delay = program.number(s.delayMs,1000,100)/1000
   local seconds = program.number(s.timeoutMs,3000,3000)/1000
-  local cost = call.token and 2 or 1
+  local cost = nesting.cost(ctx,call)
+  if not cost then stop(ctx,exhausted) end
   for i=1,attempts do
     check(ctx)
     if ctx.remaining < cost then stop(ctx,exhausted) end
@@ -151,6 +153,7 @@ local function invoke(ctx,n,vars)
       check(ctx)
       if ctx.remaining < cost then stop(ctx,exhausted) end
     end
+    -- No yield between the last balance check and this per-attempt debit.
     ctx.remaining = ctx.remaining - cost
     local deadline = math.min(ctx.deadline, ngx.now()+seconds)
     local headers = call.headers
@@ -162,6 +165,12 @@ local function invoke(ctx,n,vars)
         if err == "limit" then stop(ctx,exhausted) end
         stop(ctx,err == "timeout" and timeout or upstream)
       end
+    end
+    if s.nestedFlowId then
+      local ms = math.floor(deadline*1000)
+      deadline = ms/1000
+      headers = program.copy(headers)
+      headers[nesting.header] = nesting.sign(ctx.secret,s.nestedFlowId,ctx.depth+1,ms)
     end
     local value, err = fetch(call.target,{method="GET",path=path,headers=headers},deadline)
     check(ctx)
@@ -287,7 +296,11 @@ local function render(ctx,list,body)
 end
 
 local function execute(plan)
-  local ctx = { deadline=ngx.now()+10, remaining=30, free=9, work=0, collected=0, calls={} }
+  local ctx, problem = nesting.start(plan)
+  if problem then return nil, 500, "BOXER_INVALID_CONFIG" end
+  if not ctx then return nil,unpack(invalid) end
+  if #plan.steps == 0 and not plan.program then return plan.response.body end
+  ctx.free, ctx.work, ctx.collected, ctx.calls = 9, 0, 0, {}
   if kong.request.get_method() ~= "GET" then return nil, 400, "BOXER_INVALID_INPUT" end
   local calls = policy.prepare(plan.steps,true)
   if not calls then return nil, 500, "BOXER_INVALID_CONFIG" end

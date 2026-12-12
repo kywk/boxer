@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, onUnmounted } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { request, type Draft, type Flow, type Service } from './api'
 import { fields, issue, sample, simulate, validId } from './simulation'
 import FlowEditor from './FlowEditor.vue'
@@ -9,16 +9,18 @@ import { outputs, structure, type Block } from './instructions'
 import { isReference } from './expressions'
 import Pipeline from './Pipeline.vue'
 import TestCases from './TestCases.vue'
+import Audit from './Audit.vue'
 import Release from './Release.vue'
 
 const props = defineProps<{
   base: string; flow: Flow; initial: Draft; etag: string; services: Service[]
-  canEdit: boolean; canPublish: boolean
+  canEdit: boolean; canPublish: boolean; admin: boolean
 }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; changed: [boolean]; busy: [boolean] }>()
 const path = props.base + '/flows/' + encodeURIComponent(props.flow.flowId)
 const draft = ref<Draft>(JSON.parse(JSON.stringify(props.initial)))
 const active = shallowRef(props.flow.activeRevision)
+const disabled = shallowRef(props.flow.disabledRevision)
 const saved = shallowRef(JSON.stringify(props.initial))
 const tag = shallowRef(props.etag)
 const editing = shallowRef(false)
@@ -179,14 +181,13 @@ async function save() {
   } catch (e) { error.value = String(e) }
   finally { saving.value = false }
 }
+const unsaved = computed(() => dirty.value || caseDirty.value || !!field.value ||
+  !!overrides.value.size || !!sequences.value.size || customer.value !== 'C001')
+watch(unsaved, value => emit('changed', value), { immediate: true })
+watch(busy, value => emit('busy', value))
 function close() {
-  if ((!dirty.value && !caseDirty.value) || confirm('放棄未儲存的變更並返回清單？')) emit('close')
+  if (!unsaved.value || confirm('放棄未儲存的變更與本機模擬資料並返回清單？')) emit('close')
 }
-function warn(event: BeforeUnloadEvent) {
-  if (dirty.value || caseDirty.value) event.preventDefault()
-}
-window.addEventListener('beforeunload', warn)
-onUnmounted(() => window.removeEventListener('beforeunload', warn))
 </script>
 
 <template>
@@ -194,7 +195,7 @@ onUnmounted(() => window.removeEventListener('beforeunload', warn))
     <div class="tools row">
       <button :disabled="busy" @click="close">← 端點</button>
       <div class="grow"><h2>{{ draft.name }}</h2><code>{{ flow.flowId }}</code></div>
-      <span>{{ active ? '線上 v' + active : '尚未發布' }}</span>
+      <span>{{ disabled ? '已停用 v' + disabled : active ? '上次確認 v' + active : '尚未發布' }}</span>
       <span class="badge">草稿 #{{ draft.draftVersion }} · {{ dirty ? '未儲存' : '已儲存' }}</span>
       <button v-if="canEdit" class="primary" :disabled="busy || !tag || !dirty || !!problem" @click="save">
         {{ saving ? '儲存中…' : '儲存草稿' }}
@@ -306,8 +307,9 @@ onUnmounted(() => window.removeEventListener('beforeunload', warn))
         </section>
         <TestCases v-if="canEdit" :path="path" :draft="draft" :dirty="dirty" :disabled="busy"
           @busy="caseBusy = $event" @changed="caseDirty = $event" />
-        <Release :base="base" :path="path" :draft="draft" :active="active" :dirty="dirty || saving" :invalid="!!problem" :testing="testing || caseBusy"
-          :can-edit="canEdit" :can-publish="canPublish" @activated="active = $event" @lock="locked = $event" />
+        <Release :base="base" :path="path" :draft="draft" :flow-id="flow.flowId" :dirty="dirty || saving" :invalid="!!problem" :testing="testing || caseBusy"
+          :can-edit="canEdit" :can-publish="canPublish" @binding="active = $event.activeRevision; disabled = $event.disabledRevision" @lock="locked = $event" />
+        <Audit v-if="admin" :base="base" :flow-id="flow.flowId" />
       </aside>
     </div>
   </div>

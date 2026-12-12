@@ -1,5 +1,5 @@
 export interface Workspace { id: string; name: string; role: string }
-export interface Flow { flowId: string; name: string; activeRevision: number | null }
+export interface Flow { flowId: string; name: string; activeRevision: number | null; disabledRevision?: number | null }
 export interface Operation { id: string; method: string; path: string; mode?: 'gateway' | 'direct'; credentialRef?: string }
 export interface Profile { id: string; name: string; type: string }
 export interface Service { id: string; name: string; operations: Operation[] }
@@ -21,7 +21,21 @@ export interface Draft {
   response: { status: number; headers: Record<string, string>; body: Record<string, string> }
 }
 export interface Revision { revision: number; planHash: string }
-export interface Deployment { deploymentId: string; revision: number; status: string; nodes?: unknown; error?: unknown }
+export interface Binding {
+  flowId: string
+  activeRevision: number | null
+  disabledRevision: number | null
+  bindingStatus: 'ACTIVE' | 'DISABLED' | 'UNKNOWN' | 'UNBOUND'
+  controlPlaneDrift: 'MATCH' | 'DRIFTED' | 'UNKNOWN'
+}
+export interface Observation {
+  node: number; status: string; planHash?: string; httpStatus?: number; observedAt?: string
+}
+export interface Deployment {
+  deploymentId: string; flowId: string; revision: number; status: string
+  operation?: string; nodes?: Observation[]; attempt?: number; planHash?: string
+}
+export interface AuditEvent extends Deployment { cursor: number; actor: string; recordedAt: string }
 
 export const root = '/api/v1/workspaces'
 export class ApiError extends Error {

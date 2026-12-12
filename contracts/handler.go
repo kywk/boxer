@@ -30,10 +30,21 @@ func NewHandler(input Plan) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	key := runtimeKey()
+	for _, step := range p.Steps {
+		if step.NestedFlowID != "" && key == nil {
+			return nil, UnsupportedCapability
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		defer cancel()
 		w.Header().Set("Content-Type", "application/json")
+		b, ok := incomingBudget(r.Header, p.FlowID, key, time.Now())
+		if !ok {
+			failure(w, 400, "BOXER_INVALID_INPUT")
+			return
+		}
+		ctx, cancel := context.WithDeadline(r.Context(), b.deadline)
+		defer cancel()
 		body := p.Response.Body
 		if p.main != nil {
 			if r.Method != "GET" {
@@ -45,7 +56,7 @@ func NewHandler(input Plan) (http.Handler, error) {
 				failure(w, 500, "BOXER_INVALID_CONFIG")
 				return
 			}
-			body, err = p.execute(ctx, r, auth)
+			body, err = p.execute(ctx, r, auth, b, key)
 			if err != nil {
 				switch {
 				case errors.Is(err, errInput):
@@ -112,7 +123,7 @@ func encodeID(id string) (string, bool) {
 	return b.String(), true
 }
 
-func fetch(ctx context.Context, target string, auth stepAuth) (json.RawMessage, error) {
+func fetch(ctx context.Context, target string, auth stepAuth, signature string) (json.RawMessage, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, err
@@ -126,6 +137,9 @@ func fetch(ctx context.Context, target string, auth stepAuth) (json.RawMessage, 
 			return nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if signature != "" {
+		req.Header.Set(budgetHeader, signature)
 	}
 	res, err := auth.client.Do(req)
 	if err != nil {

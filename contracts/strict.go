@@ -55,7 +55,7 @@ func checkValue(dec *json.Decoder, t reflect.Type, depth int) bool {
 					return false
 				}
 			}
-			if t == reflect.TypeOf(Step{}) && name == "credentialRef" {
+			if t == reflect.TypeOf(Step{}) && (name == "credentialRef" || name == "nestedFlowId") {
 				v, err := dec.Token()
 				if err != nil || v == nil || v == "" {
 					return false

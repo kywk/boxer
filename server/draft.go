@@ -58,6 +58,7 @@ type planStep struct {
 	Method        string `json:"method"`
 	URL           string `json:"url"`
 	CredentialRef string `json:"credentialRef,omitempty"`
+	NestedFlowID  string `json:"nestedFlowId,omitempty"`
 }
 
 func (d draft) buildPlan(flow string, rev int64, approved map[string]binding) (string, error) {
@@ -84,7 +85,7 @@ func (d draft) buildPlan(flow string, rev int64, approved map[string]binding) (s
 		if !ok {
 			return "", invalid("steps.operationRef")
 		}
-		steps = append(steps, planStep{st.options, st.ID, "GET", op.URL, op.CredentialRef})
+		steps = append(steps, planStep{st.options, st.ID, "GET", op.URL, op.CredentialRef, op.NestedFlowID})
 	}
 	r := d.Response
 	if r.Status != 200 || len(r.Body) == 0 || len(r.Body) > 16 {

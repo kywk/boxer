@@ -1,6 +1,6 @@
 local validate = require "kong.plugins.boxer.plan"
 local runtime = require "kong.plugins.boxer.runtime"
-local Boxer = { VERSION = "0.5.0", PRIORITY = 10 }
+local Boxer = { VERSION = "0.6.0", PRIORITY = 10 }
 
 function Boxer:access(conf)
   local route = kong.router.get_route()
@@ -12,16 +12,12 @@ function Boxer:access(conf)
     return kong.response.exit(500, { code = "BOXER_INVALID_CONFIG", requestId = request_id })
   end
 
-  local body = plan.response.body
-  if #plan.steps > 0 or plan.program then
-    local success, result, status, code = pcall(runtime.execute, plan)
-    if not success then
-      return kong.response.exit(500, { code = "BOXER_INTERNAL", requestId = request_id })
-    end
-    if not result then
-      return kong.response.exit(status, { code = code, requestId = request_id })
-    end
-    body = result
+  local success, body, status, code = pcall(runtime.execute, plan)
+  if not success then
+    return kong.response.exit(500, { code = "BOXER_INTERNAL", requestId = request_id })
+  end
+  if status then
+    return kong.response.exit(status, { code = code, requestId = request_id })
   end
   local headers = plan.response.headers or {}
   headers["Content-Type"] = "application/json"

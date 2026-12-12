@@ -21,7 +21,7 @@ local client = {
   end,
 }
 package.loaded["resty.http"] = { new=function() return client end }
-_G.kong = { request={ get_method=function() return "GET" end } }
+_G.kong = { request={ get_method=function() return "GET" end, get_headers=function() return {} end } }
 local runtime = require "kong.plugins.boxer.runtime"
 local function decode(s) return assert(json.decode(s)) end
 local step = { id="x", method="GET", url=root.."/fail", maxAttempts=3, delayMs=1 }
