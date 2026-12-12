@@ -1,5 +1,7 @@
 package ir
 
+import "encoding/json"
+
 // GatewayIR is the top-level IR structure, matching the frontend Zod schema.
 type GatewayIR struct {
 	Version        string          `json:"version"`
@@ -73,6 +75,10 @@ func (n *Node) GetString(key string) string {
 func (n *Node) GetInt(key string, defaultVal int) int {
 	if v, ok := n.Config[key]; ok {
 		switch t := v.(type) {
+		case json.Number:
+			if i, err := t.Int64(); err == nil {
+				return int(i)
+			}
 		case float64:
 			return int(t)
 		case int:

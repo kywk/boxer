@@ -11,6 +11,9 @@ import (
 
 // DeckConfig generates a Kong declarative config (deck) YAML for the flow.
 func DeckConfig(flow *ir.GatewayIR, pluginFilename string) (string, error) {
+	if err := core.CheckExport(flow, "kong"); err != nil {
+		return "", err
+	}
 	upstreams := core.Prerequisites(flow)
 
 	data := struct {

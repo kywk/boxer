@@ -5,7 +5,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
+	"github.com/boxer/codegen/core"
 	"github.com/boxer/codegen/ir"
 	"github.com/boxer/codegen/server"
 	"github.com/boxer/codegen/targets/golang"
@@ -13,6 +15,12 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+		if err := migrate(os.Args[2:]); err != nil {
+			fatal("migrate: %v", err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "serve" {
 		// HTTP service mode
 		serveCmd := flag.NewFlagSet("serve", flag.ExitOnError)
@@ -102,4 +110,57 @@ func main() {
 func fatal(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "error: "+format+"\n", args...)
 	os.Exit(1)
+}
+
+func migrate(args []string) error {
+	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
+	input := fs.String("input", "", "v1.0 IR")
+	output := fs.String("output", "", "新草稿檔案（不可覆寫）")
+	host := fs.String("host", "", "受管 Route 主機")
+	confirm := fs.Bool("confirm-optional", false, "確認 skip 與 default-value 轉為選用呼叫")
+	refs := map[string]string{}
+	fs.Func("operation", "節點ID=operationRef，每次呼叫各指定一次", func(v string) error {
+		id, ref, ok := strings.Cut(v, "=")
+		if !ok || id == "" || ref == "" || refs[id] != "" {
+			return fmt.Errorf("需要唯一的節點ID=operationRef")
+		}
+		refs[id] = ref
+		return nil
+	})
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *input == "" || *output == "" || *host == "" || fs.NArg() != 0 {
+		return fmt.Errorf("需要 -input、-output、-host 及逐節點 -operation")
+	}
+	data, err := os.ReadFile(*input)
+	if err != nil {
+		return err
+	}
+	var f ir.GatewayIR
+	if err = json.Unmarshal(data, &f); err != nil {
+		return err
+	}
+	d, err := core.Migrate(f, *host, refs, *confirm)
+	if err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(d, "", "  ")
+	if err != nil {
+		return err
+	}
+	out, err := os.OpenFile(*output, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(append(b, '\n'))
+	closeErr := out.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	fmt.Fprintf(os.Stderr, "已另存草稿，入口 %s → %s。呼叫改用目錄操作，請比對路徑、權限、重試與選用結果後再發布。\n", f.Trigger.Path, d.Trigger.Path)
+	return nil
 }

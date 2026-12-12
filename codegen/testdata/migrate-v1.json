@@ -1,0 +1,12 @@
+{
+  "version": "1.0",
+  "id": "overview",
+  "name": "客戶摘要",
+  "trigger": {"method": "GET", "path": "/overview/:customerId"},
+  "nodes": [
+    {"id": "reply", "type": "response", "config": {"statusCode": 200, "body": "{'customer': customer, 'items': policies.items}"}},
+    {"id": "lookup", "type": "http-call", "outputVar": "customer", "config": {"upstream": {"name": "customer-service"}, "path": "/customers/${ctx.params.customerId}", "method": "GET"}},
+    {"id": "list", "type": "http-call", "outputVar": "policies", "config": {"upstream": {"name": "policy-service"}, "path": "/policies/${ctx.params.customerId}", "method": "GET"}}
+  ],
+  "edges": [{"source": "lookup", "target": "list"}, {"source": "list", "target": "reply"}]
+}
