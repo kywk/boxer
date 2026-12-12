@@ -19,7 +19,7 @@ const HttpCallNodeSchema = z.object({
     path:     z.string(),
     method:   z.enum(['GET', 'POST', 'PUT', 'DELETE', 'PATCH']).default('GET'),
     timeout:  z.number().int().positive().default(3000),
-    headers:  z.record(z.string()).optional(),
+    headers:  z.record(z.string(), z.string()).optional(),
     body:     z.string().optional(),
     retry: z.object({
       maxAttempts: z.number().int().default(1),
@@ -86,7 +86,7 @@ const SubFlowNodeSchema = z.object({
   type: z.literal('sub-flow'),
   config: z.object({
     flowId:   z.string(),
-    inputMap: z.record(z.string()),
+    inputMap: z.record(z.string(), z.string()),
   }),
   outputVar: z.string(),
 })
@@ -97,7 +97,7 @@ const ResponseNodeSchema = z.object({
   config: z.object({
     statusCode: z.number().int().default(200),
     body:       z.string(),
-    headers:    z.record(z.string()).optional(),
+    headers:    z.record(z.string(), z.string()).optional(),
   }),
 })
 
