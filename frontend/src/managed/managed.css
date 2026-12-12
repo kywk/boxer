@@ -1,0 +1,83 @@
+.managed {
+  --ink: #172d42;
+  --muted: #526981;
+  --line: #d5e0ea;
+  --accent: #08695f;
+  color: var(--ink);
+  background: #f4f7fa;
+  min-height: 100dvh;
+  font: 14px/1.55 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.managed .row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.managed .grow { flex: 1; min-width: 0; }
+.managed .stack { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.managed .bar { min-height: 64px; padding: 12px 4vw; color: #dce7f2; background: #102942; }
+.managed .brand { display: flex; gap: 9px; align-items: center; margin-right: 18px; font-size: 21px; color: white; }
+.managed .brand b { background: #63e5c8; color: #123342; border-radius: 9px; padding: 0 6px; }
+.managed a { color: #93eadb; text-decoration: none; }
+.managed :is(button:not(.vue-flow__controls-button), input, select) {
+  border: 1px solid #bacbd9;
+  border-radius: 8px;
+  background-color: white;
+  color: var(--ink);
+  font: inherit;
+  height: 38px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 12px;
+}
+.managed label { display: grid; min-width: 0; gap: 5px; color: var(--muted); }
+.managed label :is(input, select) { width: 100%; }
+.managed button, .managed select, .managed summary { cursor: pointer; }
+.managed button.primary { color: white; background: var(--accent); border-color: var(--accent); }
+.managed button:enabled:hover { border-color: var(--accent); box-shadow: 0 2px 7px #12334220; }
+.managed :disabled { opacity: .65; cursor: default; }
+.managed .bar select:disabled { opacity: 1; }
+.managed :focus-visible { outline: 3px solid #3599df; outline-offset: 2px; }
+.managed .home { max-width: 1040px; margin: auto; padding: 7vh 24px; }
+.managed h1 { font-size: 30px; }
+.managed h2 { font-size: 17px; }
+.managed p, .managed code { color: var(--muted); }
+.managed code { font-size: 12px; display: block; }
+.managed .eyebrow { font-size: 11px; letter-spacing: .14em; font-weight: 700; color: var(--accent); }
+.managed .card { margin-top: 22px; border-radius: 16px; padding: 24px; background: white; border: 1px solid var(--line); box-shadow: 0 6px 20px #16355006; }
+.managed .empty { padding-block: 10vh; text-align: center; }
+.managed .empty p { margin-top: 8px; }
+.managed .home .row:has(label), .managed aside .row:has(label) { align-items: end; }
+.managed button.entry { width: 100%; height: auto; padding: 18px 12px; text-align: left; border-color: transparent; }
+.managed .entry + .entry { border-top-color: var(--line); }
+.managed .badge { background: #e0f5ef; color: var(--accent); padding: 4px 10px; border-radius: 6px; font-size: 13px; }
+.managed .designer { display: flex; flex-direction: column; height: calc(100dvh - 64px); }
+.managed .tools { padding: 13px 3vw; background: white; border-bottom: 1px solid var(--line); }
+.managed .workbench { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr clamp(360px, 32vw, 480px); }
+.managed .pipeline { min-height: 0; min-width: 0; background: #edf3f7; }
+.managed button.stage {
+  width: 306px;
+  height: auto;
+  min-height: 78px;
+  box-shadow: 0 4px 12px #1831480d;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  text-align: left;
+  cursor: grab;
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+.managed .stage b { background: #eaf0fc; color: #325897; padding: 9px; border-radius: 9px; }
+.managed .stage.chosen { border-color: var(--accent); box-shadow: 0 0 0 3px #12a38e30; }
+.managed .chosen b { color: white; background: var(--accent); }
+.managed aside { background: white; overflow: auto; border-left: 1px solid var(--line); }
+.managed aside > * { min-width: 0; padding: 22px; border: 0; border-bottom: 1px solid var(--line); }
+.managed aside p { font-size: 13px; }
+.managed pre { background: #112d42; color: #cbf4e8; border-radius: 9px; white-space: pre-wrap; max-height: 300px; overflow: auto; padding: 14px; font-size: 12px; }
+.managed .notice { background: #edf7f6; padding: 14px; border-radius: 10px; }
+.managed .warning { background: #fff2e8; color: #942d11; padding: 12px 20px; }
+@media (max-width: 760px) {
+  .managed .designer { height: auto; }
+  .managed .workbench { grid-template-columns: 100%; }
+  .managed .pipeline { height: 55dvh; }
+  .managed .home label.grow, .managed .tools .grow { flex-basis: 66%; }
+  .managed .bar { gap: 8px; }
+}
