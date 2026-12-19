@@ -1,6 +1,6 @@
 # Boxer 地端 API 聚合系統規格
 
-本頁保留 D0–D6 的受管版本基線。新版開工請讀[雙模式系統規格](composition/spec-design.md)。
+本頁保留 D0–D6 的受管版本基線。新版試用請從[快速上手](composition/quickstart.md)開始，設計與驗收範圍見[雙模式系統規格](composition/spec-design.md)。
 
 **交付狀態**　D0 設計基線，六波實作範圍見[交付紀錄](delivery.md)。Q1–Q28 已確認。本文與配套規格描述目標行為，未聲稱已部署。具體資料表、路徑、版本編號、操作細節與 PoC 數值是工程建議，依驗證結果修訂。
 
