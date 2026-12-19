@@ -34,6 +34,12 @@ services:
                         sku: product
                       method: GET
                       path: /prices/{sku}
+                      retry:
+                        backoffMs: 20
+                        exponential: true
+                        jitter: true
+                        maxAttempts: 2
+                        safe: true
                       service: catalog
                       timeoutMs: 1000
                       type: call

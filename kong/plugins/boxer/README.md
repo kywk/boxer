@@ -28,8 +28,9 @@ JSON，再執行追加 GET 與隔離 jq。只有圖中的 call 使用 resty.http
 請設定 Service retries=0 及適當的連線、讀寫逾時。流程期限跨階段計算，
 無法中斷 Kong 進行中的代理。256 KiB 檢查發生在緩衝後，須另限制上游回應量。
 
-- 以 inputs 和 after 建圖，檢查全圖循環、保留名稱、重複 ID、欄位及引用。只執行 service_request、response 及其依賴，每節點每次請求最多一次。先完成前處理，再代理，最後執行回應所需的節點。未依賴前處理的 GET 在代理後才啟動。
+- 以 inputs 和 after 建圖，檢查全圖循環、保留名稱、重複 ID、欄位及引用。只執行 service_request、response 及其依賴，每節點每次請求最多排程一次。先完成前處理，再代理，最後執行回應所需的節點。未依賴前處理的 GET 在代理後才啟動。
 - 可引用 request.path.參數、request.body、service_response.body、jq 節點 ID、GET 節點的 body 或 status 及其兩欄物件。路徑參數須獨占一段，值限 1–256 個英數、底線、波浪號或連字號。response 僅允許 application/json，代理省略 status 或設 0 沿用上游狀態。
 - 最多 50 節點，maxCalls 預設及上限 30，含代理。maxConcurrent 預設 2、上限 10，按批次並行 GET。timeoutMs 預設 3000，流程最高 10000，單一 GET 最高 3000。請求、各次上游和 jq 各自限制 256 KiB。請另設入口緩衝與本文上限。
+- GET call 可設 `retry: {maxAttempts: 3, backoffMs: 20, exponential: true, jitter: true}`。預設一次，含首次最多三次。408、429、5xx、傳輸失敗與單次逾時可重試。固定退避可設 0–10000 ms，指數退避逐次加倍，抖動在當次退避範圍內隨機取值。Retry-After 秒數或 HTTP 日期指定最短等待，等待達剩餘流程期限就保留原失敗。每次嘗試都計入 maxCalls，超額回 500 BOXER_LIMIT_EXCEEDED。safe 不會開放其他方法或重送原生代理。
 - jq 支援 single、first、array。沿用 boxer-jq 的詞彙限制、獨立程序、清空環境僅留 LANG=C、seccomp、128 MiB、CPU 與 alarm 各一秒、64 筆上限，每個 Kong worker 同時最多四個子程序。副本另支援 first 提早停止，更新隔離程式時須同步檢查兩處。語法於執行時才編譯，失敗不回退至行程內 jq。
-- 不支援其他節點、重試、動態標頭、非 JSON 串流、任意 URL 或完整 Go 執行語意。JSON 經 Lua CJSON 轉碼，長整數請用字串。未驗外部 HTTPS、其他映像或壓力負載。
+- 不支援其他節點、動態標頭、非 JSON 串流、任意 URL 或完整 Go 執行語意。JSON 經 Lua CJSON 轉碼，長整數請用字串。未驗外部 HTTPS、其他映像或壓力負載。

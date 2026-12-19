@@ -147,7 +147,7 @@ func configuration(f *flow, e *environment, deps map[string]string) (map[string]
 		}
 		for field := range source.Spec.Nodes[i] {
 			switch field {
-			case "id", "type", "service", "method", "path", "inputs", "jq", "outputMode", "status", "headers", "after", "timeoutMs":
+			case "id", "type", "service", "method", "path", "inputs", "jq", "outputMode", "status", "headers", "after", "timeoutMs", "retry":
 			default:
 				return nil, fmt.Errorf("node %s: unsupported field %s", n.ID, field)
 			}

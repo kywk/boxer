@@ -24,6 +24,7 @@ spec:
       path: /prices/{sku}
       inputs: {sku: product}
       timeoutMs: 1000
+      retry: {maxAttempts: 2, backoffMs: 20, exponential: true, jitter: true, safe: true}
     - id: tax
       type: call
       service: catalog

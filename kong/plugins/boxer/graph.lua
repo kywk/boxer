@@ -4,7 +4,7 @@ local jq = require "kong.plugins.boxer.jq_single"
 local methods = {GET=true, POST=true, PUT=true, PATCH=true, DELETE=true}
 local reserved = {request=true, response=true, service_request=true, service_response=true}
 local fields = {
-  call={service=true, method=true, path=true, timeoutMs=true},
+  call={service=true, method=true, path=true, timeoutMs=true, retry=true},
   jq={jq=true, outputMode=true},
   service_request={},
   response={status=true, headers=true},
@@ -88,6 +88,10 @@ local function compile(c)
     if n.type=="call" then
       assert(plan.targets[n.service] and n.method=="GET")
       n.timeout = limit(n.timeoutMs,3000,3000)/1000
+      if n.retry then
+        n.retry = record(n.retry)
+        assert(limit(n.retry.maxAttempts,3))
+      end
       local keys = parameters(n.path)
       for k in pairs(keys) do assert(n.inputs[k]) end
       for k in pairs(n.inputs) do assert(keys[k]) end
@@ -147,7 +151,8 @@ local function compile(c)
   if plan.before then visit(plan.before,"before") end
   visit(plan.response,"after")
   for _,n in ipairs(plan.nodes) do visit(n,"unused") end
-  assert(calls<=limit(c.maxCalls,30,30))
+  plan.maxCalls = limit(c.maxCalls,30,30)
+  assert(calls<=plan.maxCalls)
   return plan
 end
 

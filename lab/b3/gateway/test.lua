@@ -25,7 +25,9 @@ reject(nodes[5].inputs,"reply","price.body")
 reject(nodes[3],"id","tax")
 reject(nodes[3],"method","POST")
 reject(nodes[7],"jq","input")
-local function submit(status)
+reject(nodes[3].retry,"maxAttempts",4)
+reject(nodes[3].retry,"backoffMs",-1)
+local function submit(status,code)
   apply(201)
   ngx.sleep(0.5)
   local r = assert(http.new():request_uri("http://127.0.0.1:8000/orders/TW?native=1",{
@@ -33,6 +35,10 @@ local function submit(status)
     headers={["Content-Type"]="application/json",Authorization="secret",Cookie="secret",["X-API-Key"]="secret"}
   }))
   assert(r.status==status,r.status.." "..r.body)
+  if code then
+    assert(json.decode(r.body).code==code,r.body)
+    return
+  end
   if status==500 then
     assert(json.decode(r.body).code=="BOXER_INVALID_CONFIG")
     print("PASS rejected wrong binding")
@@ -66,6 +72,29 @@ local raw = assert(http.new():request_uri("http://127.0.0.1:9102/counts")).body
 local c=json.decode(raw)
 assert(c.orders==3 and c.gets==6 and c.peak==2,raw)
 print("PASS ",raw)
+local function counts()
+  return json.decode(assert(http.new():request_uri("http://127.0.0.1:9102/counts")).body)
+end
+local price = nodes[3]
+local function scenario(name,budget,attempts,status,code)
+  local before = counts()
+  price.path = "/"..name.."/{sku}"
+  conf.maxCalls = budget
+  submit(status,code)
+  local after = counts()
+  assert(after.orders-before.orders==1 and after.gets-before.gets==1
+    and after.attempts-before.attempts==attempts,json.encode(after))
+  print("PASS ",name," maxCalls=",budget," POST=1 tax=1 price=",attempts," ",code or status)
+end
+scenario("recover",4,2,202)
+scenario("limited",3,1,500,"BOXER_LIMIT_EXCEEDED")
+scenario("deadline",4,1,502,"BOXER_UPSTREAM")
+scenario("permanent",4,1,502,"BOXER_UPSTREAM")
+price.retry = {maxAttempts=3,backoffMs=10,exponential=true}
+scenario("always",5,3,502,"BOXER_UPSTREAM")
+price.retry = nil
+scenario("default",4,1,502,"BOXER_UPSTREAM")
+price.path,conf.maxCalls = "/prices/{sku}",3
 local service = config.services[1]
 local route = service.routes[1]
 service.url = conf.services.catalog
