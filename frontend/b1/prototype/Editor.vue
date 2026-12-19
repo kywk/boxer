@@ -1,72 +1,50 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue'
-import { fileDraft, readYaml, restoreFile } from './localFile'
-import { drafts } from '../manager/drafts'
+import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue'
 import type { Host } from '../manager/hosts'
 import Inspector from './Inspector.vue'
-import { inspect, library, type Kind, type Step, type Point } from './document'
-import { useHistory } from './useHistory'
-import { simulate } from './trace'
+import { library, type Kind } from './document'
+import { useFileDraft } from './useFileDraft'
+import { useSelection } from './useSelection'
+import { useSimulationTrace } from './useSimulationTrace'
 import OfflineLab from './OfflineLab.vue'
 import Flow from './Flow.vue'
 
 const { host } = defineProps<{ host: Host }>()
-const storage = drafts(host)
-const saved = shallowRef('本機草稿')
-const local = host.id === 'local'
-const picker = useTemplateRef<HTMLInputElement>('picker')
-const filename = shallowRef('composition.yaml')
-const initial = shallowRef(host.source!)
-const baseline = shallowRef<string>()
-try {
-  const raw = storage.read() ?? host.source!
-  if (local) {
-    const file = restoreFile(raw, host.source!)
-    filename.value = file.name
-    initial.value = file.text
-    if (!file.dirty) baseline.value = file.text
-  } else initial.value = raw
-} catch { saved.value = '讀取失敗' }
-const { source, selected, history, future, record, travel } = useHistory(initial.value)
-const dirty = computed(() => local && source.value !== baseline.value)
-const saveFailed = shallowRef(false)
-const atRisk = computed(() => local && (dirty.value || saveFailed.value))
-function canLeave() {
-  return !atRisk.value || window.confirm('目前的變更尚未匯出或草稿儲存失敗。確定要繼續嗎？')
-}
+const {
+  local, filename, fileVersion, initial, dirty, saved, saveFailed, note,
+  source, selected, history, future, travel, current, graph, valid, locked, blocked,
+  change, cancel, save, canLeave, importFile, download,
+} = useFileDraft(host)
 defineExpose({ canLeave })
-function beforeUnload(event: BeforeUnloadEvent) {
-  event.preventDefault()
-  event.returnValue = true
+const {
+  node, marks, clipboard, toggle, copyNodes, pasteNodes, duplicate, resetSelection,
+} = useSelection(graph, selected, locked, change)
+const {
+  breakpoint, pinned, retry, showTrace, events, scale, cursor, stale, status, run, resetTrace,
+} = useSimulationTrace(graph, blocked, () => current.value.issue)
+watch(fileVersion, () => {
+  resetSelection()
+  resetTrace()
+}, { flush: 'sync' })
+
+const picker = useTemplateRef<HTMLInputElement>('picker')
+function pickFile() {
+  const input = picker.value
+  const file = input?.files?.[0]
+  if (!input || !file) return
+  input.value = ''
+  return importFile(file)
 }
-watch(atRisk, active => {
-  if (active) window.addEventListener('beforeunload', beforeUnload)
-  else window.removeEventListener('beforeunload', beforeUnload)
-}, { immediate: true })
-const fileVersion = shallowRef(0)
-let request = 0
-onBeforeUnmount(() => {
-  request++
-  window.removeEventListener('beforeunload', beforeUnload)
-})
-const valid = shallowRef(host.source!)
-const current = computed(() => inspect(source.value))
-const graph = computed(() => current.value.graph ?? inspect(valid.value).graph ?? inspect('spec: {nodes: []}').graph!)
-const locked = computed(() => !host.writable || !!current.value.issue)
-const blocked = computed(() => !!current.value.issue || graph.value.problems.length > 0)
+
 const view = shallowRef(current.value.issue ? 'Split' : 'Flow')
-if (current.value.graph) valid.value = initial.value
-selected.value = graph.value.nodes.find(n=>n.type==='jq')?.id ?? graph.value.nodes[0]?.id ?? ''
-const node = computed(()=>graph.value.nodes.find(n=>n.id===selected.value))
+watch(source, () => {
+  if (current.value.issue && view.value === 'Flow') view.value = 'Split'
+})
 const calls = computed(()=>graph.value.nodes.filter(n=>n.type==='call'))
 const lab = useTemplateRef('lab')
-const breakpoint = shallowRef('')
 const flow = useTemplateRef('flow')
 const panel = useTemplateRef('panel')
 const query = shallowRef('')
-function change(text:string,id=selected.value,raw=false) {
-  if (host.writable && (raw || !locked.value)) record(text,id)
-}
 function commands() {
   query.value=''
   panel.value?.showModal()
@@ -76,76 +54,18 @@ function shortcut(e:KeyboardEvent) {
   const k=e.key.toLowerCase()
   if (k==='k') commands()
   else if (k==='z') travel(!e.shiftKey)
-  else if (k==='d') duplicate()
+  else if (k==='d') revealCopy(duplicate())
   else if (k==='c' && !window.getSelection()?.toString()) copyNodes()
-  else if (k==='v' && clipboard.value.length) pasteNodes()
+  else if (k==='v' && clipboard.value.length) revealCopy(pasteNodes())
   else return
   e.preventDefault()
 }
-const marks = shallowRef<string[]>([])
-const clipboard = shallowRef<{node:Step,p:Point}[]>([])
-function toggle(id:string) {
-  marks.value=marks.value.includes(id)?marks.value.filter(key=>key!==id):[...marks.value,id]
-}
-function copyNodes() {
-  const ids=marks.value.length?marks.value:[selected.value]
-  clipboard.value=graph.value.nodes.filter(n=>ids.includes(n.id)).map(node=>({node,p:graph.value.positions.get(node.id)!}))
-}
-function pasteNodes() {
-  if (locked.value || !clipboard.value.length) return
-  const {text,ids}=graph.value.paste(clipboard.value)
-  change(text,ids[0])
-  marks.value=[]
-  nextTick(()=>flow.value?.reveal(ids[0]))
-}
-function duplicate() {
-  if (locked.value) return
-  copyNodes()
-  pasteNodes()
+function revealCopy(id?: string) {
+  if (id) nextTick(() => flow.value?.reveal(id))
 }
 function layout(vertical:boolean) {
   change(graph.value.layout(vertical))
   nextTick(()=>flow.value?.fit())
-}
-async function importFile() {
-  const input = picker.value
-  const file = input?.files?.[0]
-  if (!local || !host.writable || !input || !file) return
-  input.value = ''
-  const token = ++request
-  try {
-    const { text, graph } = await readYaml(file)
-    if (token !== request || !canLeave()) return
-    fileVersion.value++
-    filename.value = file.name
-    initial.value = baseline.value = text
-    history.value = []
-    future.value = []
-    pinned.value = false
-    retry.value = true
-    cursor.value = -1
-    marks.value = []
-    clipboard.value = []
-    events.value = []
-    breakpoint.value = ''
-    note.value = ''
-    selected.value = graph.nodes.find(n => n.type === 'jq')?.id ?? graph.nodes[0]?.id ?? ''
-    if (source.value === text) save()
-    else source.value = text
-  } catch (error) {
-    if (token === request) note.value = '匯入失敗，請確認為 UTF-8 Boxer YAML。' + String(error)
-  }
-}
-function download() {
-  const a=document.createElement('a')
-  a.href=URL.createObjectURL(new Blob([source.value],{type:'application/yaml'}))
-  a.download=filename.value
-  a.click()
-  if (local) {
-    baseline.value = source.value
-    save()
-  }
-  setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 const actions=computed(()=>[
   ...Object.keys(library).map(k=>({label:'新增 '+(k==='call'?'HTTP Call':k),disabled:locked.value,run:()=>{
@@ -161,41 +81,7 @@ const actions=computed(()=>[
   {label:'匯出 YAML',disabled:!local && blocked.value,run:download},
 ].filter(a=>a.label.toLowerCase().includes(query.value.toLowerCase())))
 const code = useTemplateRef<HTMLTextAreaElement>('code')
-const pinned = shallowRef(false)
-const retry = shallowRef(true)
 const showPanel = shallowRef(true)
-const showTrace = shallowRef(true)
-const note = shallowRef('')
-const events = shallowRef<ReturnType<typeof simulate>>([])
-const scale = computed(()=>Math.max(1,...events.value.map(e=>e.start+e.duration))/100)
-const cursor = shallowRef(-1)
-const signature = computed(() => JSON.stringify([current.value.issue,graph.value.semantics, pinned.value, retry.value]))
-const lastRun = shallowRef('')
-const stale = computed(() => !!events.value.length && signature.value !== lastRun.value)
-const status = computed(() => {
-  const result: Record<string,string> = Object.create(null)
-  for (const row of events.value) result[row.node] = '示範 · ' + row.label + ' · ' + row.duration + ' ms'
-  return stale.value ? {} : result
-})
-function save() {
-  try {
-    storage.save(local ? fileDraft(filename.value, source.value, dirty.value) : source.value)
-    saved.value = '已存本機'
-    saveFailed.value = false
-  } catch {
-    saved.value = '儲存失敗，請重試'
-    saveFailed.value = true
-  }
-}
-watch(source, () => {
-  if (current.value.graph) valid.value = source.value
-  note.value = ''
-  save()
-  marks.value=marks.value.filter(id=>graph.value.positions.has(id))
-  if (!graph.value.positions.has(breakpoint.value)) breakpoint.value=""
-  if (!node.value) selected.value=graph.value.nodes[0]?.id ?? ''
-  if (current.value.issue && view.value==='Flow') view.value='Split'
-})
 async function locate(field='id',focus=true) {
   if (view.value === 'Flow') view.value = 'Split'
   await nextTick()
@@ -210,21 +96,11 @@ function focusNode(id: string) {
   cursor.value = events.value.findIndex(e => e.node === id)
   showPanel.value = true
 }
-function run(step: boolean) {
-  if (blocked.value) return
-  const all = simulate(graph.value,pinned.value, retry.value)
-  const start = stale.value || events.value.length >= all.length ? 0 : events.value.length
-  const stop = all.findIndex((row,i)=>i>=start && row.node===breakpoint.value)
-  events.value = all.slice(0,step ? start+1 : stop<0 ? all.length : stop+1)
-  if (!events.value.length) return
-  lastRun.value = signature.value
-  showTrace.value = true
-  cursor.value = events.value.length - 1
-  selected.value = events.value[cursor.value]!.node
-  flow.value?.reveal(selected.value)
-}
-function cancel() {
-  if (canLeave()) change(initial.value,undefined,true)
+function play(step: boolean) {
+  const id = run(step)
+  if (!id) return
+  selected.value = id
+  flow.value?.reveal(id)
 }
 </script>
 
@@ -243,7 +119,7 @@ function cancel() {
         <small :class="{ bad: saveFailed }">Sandbox · {{ host.writable ? saved : '唯讀 · 無修改權限' }}</small>
       </div>
       <div v-if="local" class="file-actions" role="group" aria-label="本機檔案">
-        <input ref="picker" hidden type="file" accept=".yaml,.yml" aria-label="選擇 YAML 檔案" @change="importFile">
+        <input ref="picker" hidden type="file" accept=".yaml,.yml" aria-label="選擇 YAML 檔案" @change="pickFile">
         <button @click="picker?.click()">匯入 YAML</button>
         <button title="下載目前原文，包含尚未修正的錯誤" @click="download">匯出 YAML</button>
         <div class="identity" role="status">
@@ -268,10 +144,10 @@ function cancel() {
       <button :disabled="!history.length" @click="travel(true)">復原</button>
       <button :disabled="!future.length" @click="travel(false)">重做</button>
       <button :disabled="locked" @click="layout(false)">自動布局</button>
-      <button :disabled="locked || !node" @click="duplicate">建立副本</button>
+      <button :disabled="locked || !node" @click="revealCopy(duplicate())">建立副本</button>
       <button v-if="marks.length" @click="copyNodes">複製 {{ marks.length }}</button>
       <button v-if="marks.length" @click="marks=[]">清除多選</button>
-      <button v-if="clipboard.length" :disabled="locked" @click="pasteNodes">貼上 {{ clipboard.length }}</button>
+      <button v-if="clipboard.length" :disabled="locked" @click="revealCopy(pasteNodes())">貼上 {{ clipboard.length }}</button>
       <button :disabled="locked || !node" @click="change(graph.clear(selected))">清除輸入對應</button>
       <span class="fill"></span>
       <button v-if="current.issue" class="bad" @click="locate()">⚠ 未同步 · {{ current.issue }}</button>
@@ -323,8 +199,8 @@ function cancel() {
           <option value="">無斷點</option>
           <option v-for="n in graph.nodes" :key="n.id" :value="n.id">斷點 · {{ n.id }}</option>
         </select>
-        <button :disabled="blocked" @click="run(true)">單步</button>
-        <button :disabled="blocked" @click="run(false)">播放／繼續</button>
+        <button :disabled="blocked" @click="play(true)">單步</button>
+        <button :disabled="blocked" @click="play(false)">播放／繼續</button>
         <strong v-if="stale" class="bad">結果過期，請重測</strong>
         <small v-else-if="!events.length">播放並觀察平行呼叫與重試</small>
         <span class="fill"></span>

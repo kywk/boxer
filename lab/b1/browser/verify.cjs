@@ -177,6 +177,78 @@ async function verifyYaml(page) {
   assert.ok(!bypass, bypass)
 }
 
+const warnsOnLeave = page => page.evaluate(() =>
+  !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))
+
+async function expectDialog(page, type, action) {
+  const [actual] = await Promise.all([
+    page.waitForEvent('dialog').then(async dialog => {
+      if (type === 'beforeunload') await dialog.accept()
+      else await dialog.dismiss()
+      return dialog.type()
+    }),
+    action(),
+  ])
+  assert.equal(actual, type)
+}
+
+async function verifyFiles(page) {
+  await button(page, 'Split').click()
+  const source = await yaml(page).inputValue()
+  const upload = (name, text) => page.getByLabel('選擇 YAML 檔案').setInputFiles({
+    name, mimeType: 'application/yaml', buffer: Buffer.from(text),
+  })
+  // Hold the first result until the second file is visible, independent of disk speed.
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer
+    File.prototype.arrayBuffer = async function () {
+      File.prototype.arrayBuffer = read
+      const bytes = await read.call(this)
+      await new Promise(resolve => { window.finishRead = resolve })
+      return bytes
+    }
+  })
+  await upload('slow.yaml', '# slow\n' + source)
+  await page.waitForFunction(() => !!window.finishRead)
+  const latest = '# 新檔\n' + source
+  await upload('最新.yml', latest)
+  const filename = page.locator('.filename', { hasText: '最新.yml' })
+  await filename.waitFor()
+  await page.evaluate(() => window.finishRead())
+  assert.equal(await yaml(page).inputValue(), latest)
+  assert.equal(await warnsOnLeave(page), false)
+
+  const invalid = latest + '\nbroken: ['
+  await yaml(page).fill(invalid)
+  await page.getByText('變更尚未匯出').waitFor()
+  await expectDialog(page, 'beforeunload', () => page.reload())
+  await filename.waitFor()
+  assert.equal(await yaml(page).inputValue(), invalid)
+  await page.getByText('變更尚未匯出').waitFor()
+  assert.equal(await warnsOnLeave(page), true)
+}
+
+async function verifySaveFailure(page) {
+  // Fail one write on a clean document to isolate the save error from dirty edits.
+  await page.evaluate(() => {
+    const save = Storage.prototype.setItem
+    Storage.prototype.setItem = function () {
+      Storage.prototype.setItem = save
+      throw new DOMException('Full', 'QuotaExceededError')
+    }
+  })
+  const save = button(page, '儲存草稿')
+  await save.click()
+  await page.getByText('Sandbox · 儲存失敗，請重試').waitFor()
+  assert.equal(await warnsOnLeave(page), true)
+  const host = page.getByLabel('開啟來源')
+  await expectDialog(page, 'confirm', () => host.selectOption({ index: 1 }))
+  assert.equal(await host.inputValue(), 'local')
+  await save.click()
+  await page.getByText('Sandbox · 已存本機').waitFor()
+  assert.equal(await warnsOnLeave(page), false)
+}
+
 async function verifyManager(page) {
   const [a, b] = instances
   const frame = page.frameLocator('iframe[title="Boxer Editor"]')
@@ -240,6 +312,8 @@ async function main() {
     ['suite', 'active-only 與整套 TestSuite', '/', verifySuite],
     ['jq', 'jq Playground', '/', verifyJq],
     ['yaml', '錯誤 YAML 與測試封鎖', '/', verifyYaml],
+    ['files', '匯入競爭與錯誤草稿重開', '/', verifyFiles],
+    ['save', '儲存失敗、取消離開與重試', '/', verifySaveFailure],
     ['manager', 'Manager 實例隔離', instances[0].page, verifyManager],
     ['theme', '主題切換', '/', verifyTheme],
   ]
