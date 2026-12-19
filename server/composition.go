@@ -22,7 +22,7 @@ func (s *server) compositionRoutes(handle func(string, string, func(http.Respons
 	const one = collection + "/{flowId}"
 	handle("GET "+compositionRoot, "", s.listWorkspaces)
 	handle("GET "+collection, "Viewer", func(w http.ResponseWriter, r request) error {
-		return s.list(w, r, `SELECT id AS "flowId", version AS "draftVersion", (SELECT max(revision) FROM composition_exports WHERE workspace=f.workspace AND flow=f.id) AS "exportedRevision" FROM composition_flows f WHERE workspace=$1 ORDER BY id`, r.workspace)
+		return s.list(w, r, `SELECT id AS "flowId", version AS "draftVersion", (SELECT max(revision) FROM composition_exports WHERE target='kong-export' AND workspace=f.workspace AND flow=f.id) AS "exportedRevision" FROM composition_flows f WHERE workspace=$1 ORDER BY id`, r.workspace)
 	})
 	handle("POST "+collection, "Developer", s.compositionDraft)
 	handle("GET "+one, "Viewer", s.compositionDraft)
@@ -33,7 +33,7 @@ func (s *server) compositionRoutes(handle func(string, string, func(http.Respons
 		if err := s.db.QueryRowContext(r.Context(), "SELECT true FROM composition_flows WHERE workspace=$1 AND id=$2", r.workspace, r.flow).Scan(&exists); err != nil {
 			return err
 		}
-		return s.list(w, r, `SELECT revision,source AS "sourceRevision",hash AS "planHash",id AS "deploymentId",'EXPORTED' AS status FROM composition_exports WHERE workspace=$1 AND flow=$2 ORDER BY revision DESC`, r.workspace, r.flow)
+		return s.list(w, r, `SELECT revision,source AS "sourceRevision",hash AS "planHash",id AS "deploymentId",status,target FROM composition_exports WHERE workspace=$1 AND flow=$2 ORDER BY revision DESC`, r.workspace, r.flow)
 	})
 	handle("POST "+one+"/validate", "Developer", s.compositionPublish)
 	handle("POST "+one+"/deployments", "Publisher", s.compositionPublish)

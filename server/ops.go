@@ -159,8 +159,8 @@ func (s *server) auditEvents(w http.ResponseWriter, r request) error {
 	events := `deployment_events e JOIN deployments d ON (e.workspace,e.deployment)=(d.workspace,d.id)`
 	if strings.HasPrefix(r.Pattern, "GET "+compositionRoot+"/") {
 		events = `(SELECT event_id, recorded_at, actor, workspace, id AS deployment, flow, revision,
- CASE WHEN source IS NULL THEN 'EXPORT' ELSE 'ROLLBACK_EXPORT' END AS operation,
- 'EXPORTED' AS status, '[]'::jsonb AS observations FROM composition_exports) e`
+ CASE WHEN target='kong' THEN CASE WHEN source IS NULL THEN 'PUBLISH' ELSE 'ROLLBACK' END WHEN source IS NULL THEN 'EXPORT' ELSE 'ROLLBACK_EXPORT' END AS operation,
+ status,observations FROM composition_exports) e`
 	}
 	return s.list(w, r, `SELECT e.event_id AS cursor,e.recorded_at AS "recordedAt",e.actor,flow AS "flowId",
  e.deployment AS "deploymentId",revision,operation,e.status,e.observations AS nodes
