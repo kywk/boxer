@@ -22,10 +22,21 @@ local node = {
 
 return {
   name = "boxer",
-  entity_checks = { { at_least_one_of = { "route" } } },
+  entity_checks = {
+    { only_one_of = { "route", "service" } },
+    { custom_entity_check = {
+      field_sources = { "service", "config" },
+      fn = function(entity)
+        if entity.service and entity.service ~= ngx.null and entity.config.mode ~= "proxy" then
+          return false, "service scope requires proxy mode"
+        end
+        return true
+      end,
+    } },
+  },
   fields = {
-    { route = { type = "foreign", reference = "routes", required = true } },
-    { service = typedefs.no_service },
+    { route = { type = "foreign", reference = "routes" } },
+    { service = { type = "foreign", reference = "services" } },
     { consumer = typedefs.no_consumer },
     { consumer_group = typedefs.no_consumer_group },
     { protocols = { type = "set", required = true, default = { "http", "https" },

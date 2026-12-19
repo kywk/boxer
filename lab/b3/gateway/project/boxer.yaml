@@ -1,0 +1,3 @@
+module: example.org/orders
+flows: [flow.yaml]
+env: environment.yaml

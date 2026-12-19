@@ -86,10 +86,26 @@ local function schedule(ctx,phase,root)
   end
 end
 
+local function bound(plan, route, service)
+  local target = plan.targets[plan.upstream]
+  return service and service.name == plan.upstream and service.host == target.host
+    and service.protocol == target.scheme and service.port == target.port
+    and (not service.path or service.path == ngx.null or service.path == "/")
+    and not route.strip_path and not route.preserve_host
+    and (not route.methods or route.methods == ngx.null or
+      (#route.methods == 1 and route.methods[1] == plan.method) or plan.serviceScope)
+end
+
 local function run(ctx)
   local plan, values = ctx.plan, ctx.values
   local path, method = kong.request.get_raw_path(), kong.request.get_method()
-  if method~=plan.method or not capture(plan.path,path,values) then return 400 end
+  if method~=plan.method or not capture(plan.path,path,values) then
+    if plan.serviceScope then return end
+    return 400
+  end
+  if plan.upstream and not bound(plan,kong.router.get_route(),kong.router.get_service()) then
+    return 500,"BOXER_INVALID_CONFIG"
+  end
   local raw, err = kong.request.get_raw_body()
   if err or raw and #raw>262144 then return 413 end
   values["request.body"] = json.null
@@ -106,22 +122,45 @@ local function run(ctx)
       if status then return status,code end
       raw = json.encode(values[plan.before.id])
       if not raw or #raw>262144 then return 502,"BOXER_MAPPING" end
+      kong.service.request.set_raw_body(raw)
+      kong.service.request.set_header("Content-Type","application/json")
     end
-    local request = {method=method,path=path,body=raw,headers={["Content-Type"]="application/json"}}
-    local reply,problem = fetch(plan.targets[plan.upstream],request,ctx.deadline,nil,"proxy")
-    if not reply then return problem=="timeout" and 504 or 502 end
-    values["service_response.body"] = reply.body
-    plan.status = reply.status
+    for _,name in ipairs({"Authorization","Cookie","X-API-Key","Accept-Encoding"}) do
+      kong.service.request.clear_header(name)
+    end
+    kong.ctx.plugin.proxy = ctx
+    return
   end
-  if plan.response.status~=0 then plan.status=plan.response.status end
+  plan.status = plan.response.status
   return schedule(ctx,"after",plan.response)
 end
 
-local function execute(plan)
-  local ctx = {plan=plan,values={},deadline=ngx.now()+plan.timeout}
-  local status,code = run(ctx)
+local function resume(ctx)
+  local plan = ctx.plan
+  local service = kong.service.response
+  local status = service.get_status()
+  plan.status = plan.response.status == 0 and status or plan.response.status
+  local value = json.null
+  if status ~= 204 and status ~= 304 then
+    local raw = service.get_raw_body()
+    local media = (service.get_header("Content-Type") or ""):lower():match("^%s*([^;%s]+)")
+    local encoding = service.get_header("Content-Encoding")
+    if not raw or #raw > 262144 or media ~= "application/json"
+       or encoding and encoding:lower() ~= "identity" or not policy.unique(raw) then return 502 end
+    value = json.decode(raw)
+    if value == nil then return 502 end
+  end
+  ctx.values["service_response.body"] = value
+  return schedule(ctx,"after",plan.response)
+end
+
+local function execute(plan, pending)
+  local ctx = pending or {plan=plan,values={},deadline=ngx.now()+plan.timeout}
+  local phase = pending and resume or run
+  local status,code = phase(ctx)
   if expired(ctx) or status==504 then return nil,504,"BOXER_TIMEOUT" end
   if status then return nil,status,code or (status==502 and "BOXER_UPSTREAM" or "BOXER_INVALID_INPUT") end
+  if plan.upstream and not pending then return end
   if plan.status==204 or plan.status==304 then return nil end
   local body = json.encode(ctx.values[plan.response.id])
   if not body or #body>262144 then return nil,502,"BOXER_MAPPING" end
