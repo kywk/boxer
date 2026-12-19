@@ -16,26 +16,8 @@ GET /orders/TW 原樣通過、POST /orders/TW 仍可合併，最後確認直接�
 worker.lua。若其他映像無法啟動隔離程序，會回 502 BOXER_MAPPING，應阻止該映像
 上線，改用已通過本測試的映像。原上游此時可能已寫入，請勿自動重送 POST。
 
-## CLI 核對
+## B3-06 GET 重試
 
-`project/` 為測試輸入，`kong.yaml` 與 `dependencies.yaml` 為相鄰 cli 的
-`generate kong` 實際輸出。原始 cli 缺少 Flow.Upstream、TimeoutMS、MaxCalls、
-MaxConcurrent 與 gogen.WriteProject。本次以 Go overlay 讀取 gateway 契約與
-Go 產生器，保留 cli 的 cmd/boxer 和 konggen。未修改相鄰 worktree。
-產出的 kong.yaml 以 yq 轉 JSON、jq -S 排序後與原 fixture 無差異，實測使用產出檔。
+在此 worktree 根目錄執行 `go -C contracts test -mod=readonly ./composition/konggen -run TestWrite -count=1`。TestWriteGatewayRetry 讀取 project 的流程與環境，用 konggen.Write 產生設定，逐位元組比對實機測試使用的 kong.yaml。
 
-在 gateway 根目錄以 zsh 重現，generated 須為尚未建立的輸出目錄。
-
-```sh
-d=$PWD/lab/b3/gateway
-go -C ../cli/contracts run -mod=readonly -overlay=<(python3 -c '
-import json, pathlib
-src = pathlib.Path("contracts/composition")
-files = [*src.glob("*.go"), src / "gogen/generate.go"]
-print(json.dumps({"Replace": {
-    str((pathlib.Path("../cli") / f).resolve()): str(f.resolve())
-    for f in files if not f.name.endswith("_test.go")
-}}))') ./cmd/boxer generate kong "$d/project" --out "$d/generated"
-diff "$d/kong.yaml" "$d/generated/kong.yaml"
-diff "$d/dependencies.yaml" "$d/generated/dependencies.yaml"
-```
+run.sh 透過 Admin API 改變查價路徑和預算，每案核對 mock 計數差。每次 POST 與查稅各一次。查價先回 503 再回 200 時，maxCalls=4 可完成收據並回 202，maxCalls=3 則阻止第二次查價並回 500 BOXER_LIMIT_EXCEEDED。Retry-After 為 11 秒（流程期限 3 秒）、400 或省略 retry 時均只查價一次。持續 503 時最多查價三次。詳見 [實測輸出](evidence.txt)。

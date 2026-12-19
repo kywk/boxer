@@ -59,3 +59,31 @@ func TestWrite(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestWriteGatewayRetry(t *testing.T) {
+	const lab = "../../../lab/b3/gateway/"
+	read := func(path string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	f, err := composition.Parse[composition.Flow]("flow", read(lab+"project/flow.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := composition.Parse[composition.Environment]("env", read(lab+"project/environment.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := Write(dir, f, e); err != nil {
+		t.Fatal(err)
+	}
+	got := read(filepath.Join(dir, "kong.yaml"))
+	if string(got) != string(read(lab+"kong.yaml")) {
+		t.Fatalf("gateway fixture differs from generated configuration:\n%s", got)
+	}
+}

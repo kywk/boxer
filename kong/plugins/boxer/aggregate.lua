@@ -34,12 +34,45 @@ local function ready(n, values)
   return true
 end
 
+local function retryDelay(policy, attempt, header)
+  local delay = (policy.backoffMs or 0)/1000
+  if policy.exponential then delay = delay * 2^(attempt-1) end
+  if policy.jitter then delay = delay * math.random() end
+  if type(header)=="string" then
+    local seconds = header:match("^%s*(%d+)%s*$")
+    if seconds then return math.max(delay,tonumber(seconds)) end
+    local date = ngx.parse_http_time(header)
+    if date then return math.max(delay,date-ngx.now()) end
+  end
+  return delay
+end
+
+-- Shared by all threads and both proxy phases. No yield between check and debit.
+local function charge(ctx)
+  if ctx.remaining==0 then
+    ctx.exhausted = true
+    return false
+  end
+  ctx.remaining = ctx.remaining-1
+  return true
+end
+
 local function call(ctx,n)
   local path = n.path:gsub("{([%w_]+)}",function(k)
     return assert(segment(ctx.values[n.inputs[k]]))
   end)
-  return fetch(ctx.plan.targets[n.service], {method="GET",path=path},
-    math.min(ctx.deadline,ngx.now()+n.timeout),nil,"call")
+  local attempts = n.retry and n.retry.maxAttempts or 1
+  for attempt=1,attempts do
+    if expired(ctx) then return nil,"timeout" end
+    if not charge(ctx) then return nil,"limit" end
+    local reply,err,header = fetch(ctx.plan.targets[n.service], {method="GET",path=path},
+      math.min(ctx.deadline,ngx.now()+n.timeout),nil,"call")
+    if attempt==attempts or (err~="retry" and err~="timeout") then return reply,err end
+    if expired(ctx) then return nil,"timeout" end
+    local delay = retryDelay(n.retry,attempt,header)
+    if delay>=ctx.deadline-ngx.now() then return nil,err end
+    if delay>0 then ngx.sleep(delay) end
+  end
 end
 
 local function batch(ctx, nodes)
@@ -128,6 +161,7 @@ local function run(ctx)
     for _,name in ipairs({"Authorization","Cookie","X-API-Key","Accept-Encoding"}) do
       kong.service.request.clear_header(name)
     end
+    if not charge(ctx) then return 500,"BOXER_LIMIT_EXCEEDED" end
     kong.ctx.plugin.proxy = ctx
     return
   end
@@ -155,9 +189,10 @@ local function resume(ctx)
 end
 
 local function execute(plan, pending)
-  local ctx = pending or {plan=plan,values={},deadline=ngx.now()+plan.timeout}
+  local ctx = pending or {plan=plan,values={},remaining=plan.maxCalls,deadline=ngx.now()+plan.timeout}
   local phase = pending and resume or run
   local status,code = phase(ctx)
+  if ctx.exhausted then return nil,500,"BOXER_LIMIT_EXCEEDED" end
   if expired(ctx) or status==504 then return nil,504,"BOXER_TIMEOUT" end
   if status then return nil,status,code or (status==502 and "BOXER_UPSTREAM" or "BOXER_INVALID_INPUT") end
   if plan.upstream and not pending then return end

@@ -13,6 +13,13 @@ local node = {
     { inputs=strings },
     { after={type="array", elements={type="string"}, len_max=50} },
     { timeoutMs={type="integer", between={1,3000}} },
+    { retry={type="record", required=false, fields={
+      { maxAttempts={type="integer", required=true, between={1,3}} },
+      { backoffMs={type="integer", between={0,10000}} },
+      { exponential={type="boolean"} },
+      { jitter={type="boolean"} },
+      { safe={type="boolean"} },
+    }} },
     { jq={type="string", len_max=4096} },
     { outputMode={type="string"} },
     { status={type="integer"} },

@@ -26,7 +26,12 @@ local function read(client, target, request, token, graph)
   res, err = client:request(request)
   if not res then return nil, err end
   if graph then
-    if graph ~= "proxy" and (res.status < 200 or res.status >= 300) then return nil end
+    if graph ~= "proxy" and (res.status < 200 or res.status >= 300) then
+      if res.status == 408 or res.status == 429 or res.status >= 500 and res.status <= 599 then
+        return nil, "retry", res.headers["Retry-After"]
+      end
+      return nil
+    end
     if res.status == 204 or res.status == 304 then
       return {status=res.status, body=json.null}
     end
@@ -69,11 +74,14 @@ local function fetch(target, request, deadline, token, graph)
     return nil, "timeout"
   end)
   local call = ngx.thread.spawn(read, client, target, request, token, graph)
-  local ok, value, err = ngx.thread.wait(call, timer)
+  local ok, value, err, retryAfter = ngx.thread.wait(call, timer)
   ngx.thread.kill(timer)
   ngx.thread.kill(call)
   client:close()
   if not ok then return nil end
+  if graph == "call" and err and err ~= "timeout" and err ~= "limit" then
+    return nil, "retry", retryAfter
+  end
   return value, err
 end
 
