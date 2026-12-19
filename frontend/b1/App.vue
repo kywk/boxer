@@ -16,8 +16,20 @@ system.onchange = event => { dark.value = event.matches }
 const gallery = shallowRef(false)
 const managed = computed(() => host.value.id !== 'local')
 const preview = shallowRef('')
+const editor = shallowRef<InstanceType<typeof Editor> | null>(null)
+function switchHost(event: Event) {
+  const select = event.target as HTMLSelectElement
+  if (editor.value && !editor.value.canLeave()) {
+    select.value = host.value.id
+    return
+  }
+  host.value = hosts[select.selectedIndex]!
+  gallery.value = false
+  back()
+}
 function back() {
   mode.value = 'preview'
+  if (!managed.value) return
   try { preview.value = drafts(host.value).read() ?? '' }
   catch { preview.value = '無法讀取本機草稿' }
 }
@@ -29,10 +41,10 @@ function back() {
     <template v-else>
     <header>
       <strong class="brand">◈ Boxer</strong>
-      <select v-model="host" aria-label="開啟來源" @change="gallery = false; back()">
-        <option v-for="item in hosts" :key="item.id" :value="item">{{ item.name }}</option>
+      <select :value="host.id" aria-label="開啟來源" @change="switchHost">
+        <option v-for="item in hosts" :key="item.id" :value="item.id">{{ item.name }}</option>
       </select>
-      <small>{{ managed ? 'Kong Manager 模擬' : '獨立模式' }} · B1</small>
+      <small>{{ managed ? 'Kong Manager 模擬' : '獨立模式' }}</small>
       <span class="fill"></span>
       <button v-if="managed && !gallery && mode !== 'preview'" @click="back">← 返回實例</button>
       <button v-if="managed && !gallery && mode !== 'preview'" @click="mode = mode === 'full' ? 'embed' : 'full'">
@@ -58,7 +70,7 @@ function back() {
         </template>
         <p v-else class="bad">只有 plan 與 plan_hash，缺少 YAML 來源。請先還原並核對，禁止覆寫。</p>
       </section>
-      <Editor v-else-if="host.source" :key="host.id" :host="host" />
+      <Editor ref="editor" v-else-if="host.source" :key="host.id" :host="host" />
     </div>
     </template>
   </main>

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { drafts } from './manager/drafts.ts'
+import { fileDraft, readYaml, restoreFile } from './prototype/localFile.ts'
 import { inspect } from './prototype/document.ts'
 import { useHistory } from './prototype/useHistory.ts'
 import { simulate } from './prototype/trace.ts'
@@ -172,4 +173,26 @@ test('離線 WASM · active-only 回應、全套斷言及 jq', {
   const jq={op:'jq',filter:graph(source).nodes.find(n=>n.type==='jq').jq,input:sampleInputs(inputs,mocks),mode:'single'}
   assert.deepEqual(await execute(jq),body)
   await assert.rejects(execute({...jq,filter:'['}))
+})
+
+test('本機 YAML 匯入保留註解和換行，拒絕非 Boxer 文件與無效編碼', async () => {
+  const text = source.replaceAll('\n', '\r\n')
+  const file = await readYaml(new File([text], '測試.YML'))
+  assert.equal(file.text, text)
+  assert.equal(file.graph.name, 'customer-overview')
+  await assert.rejects(readYaml(new File([source], 'a.txt')), /請選擇/)
+  await assert.rejects(readYaml(new File([' '], 'a.yaml')), /沒有內容/)
+  await assert.rejects(readYaml(new File(['name: a'], 'a.yml')), /spec.nodes/)
+  await assert.rejects(readYaml(new File(['broken: ['], 'a.yaml')), /第 1 行/)
+  await assert.rejects(readYaml(new File([Uint8Array.of(255)], 'a.yaml')), TypeError)
+})
+
+test('本機復原保留檔名、錯誤原文與未匯出狀態，舊草稿採保守判斷', () => {
+  const text = source + 'broken: ['
+  for (const dirty of [true, false]) {
+    assert.deepEqual(restoreFile(fileDraft('客戶.yml', text, dirty), source),
+      { name: '客戶.yml', text, dirty })
+  }
+  assert.equal(restoreFile(source, source).dirty, false)
+  assert.deepEqual(restoreFile(text, source), { name: 'composition.yaml', text, dirty: true })
 })

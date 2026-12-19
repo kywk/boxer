@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef, watch } from 'vue'
+import { fileDraft, readYaml, restoreFile } from './localFile'
 import { drafts } from '../manager/drafts'
 import type { Host } from '../manager/hosts'
 import Inspector from './Inspector.vue'
@@ -12,17 +13,49 @@ import Flow from './Flow.vue'
 const { host } = defineProps<{ host: Host }>()
 const storage = drafts(host)
 const saved = shallowRef('本機草稿')
-let initial = host.source!
-try { initial = storage.read() ?? initial }
-catch { saved.value = '讀取失敗' }
-const { source, selected, history, future, record, travel } = useHistory(initial)
+const local = host.id === 'local'
+const picker = useTemplateRef<HTMLInputElement>('picker')
+const filename = shallowRef('composition.yaml')
+const initial = shallowRef(host.source!)
+const baseline = shallowRef<string>()
+try {
+  const raw = storage.read() ?? host.source!
+  if (local) {
+    const file = restoreFile(raw, host.source!)
+    filename.value = file.name
+    initial.value = file.text
+    if (!file.dirty) baseline.value = file.text
+  } else initial.value = raw
+} catch { saved.value = '讀取失敗' }
+const { source, selected, history, future, record, travel } = useHistory(initial.value)
+const dirty = computed(() => local && source.value !== baseline.value)
+const saveFailed = shallowRef(false)
+const atRisk = computed(() => local && (dirty.value || saveFailed.value))
+function canLeave() {
+  return !atRisk.value || window.confirm('目前的變更尚未匯出或草稿儲存失敗。確定要繼續嗎？')
+}
+defineExpose({ canLeave })
+function beforeUnload(event: BeforeUnloadEvent) {
+  event.preventDefault()
+  event.returnValue = true
+}
+watch(atRisk, active => {
+  if (active) window.addEventListener('beforeunload', beforeUnload)
+  else window.removeEventListener('beforeunload', beforeUnload)
+}, { immediate: true })
+const fileVersion = shallowRef(0)
+let request = 0
+onBeforeUnmount(() => {
+  request++
+  window.removeEventListener('beforeunload', beforeUnload)
+})
 const valid = shallowRef(host.source!)
 const current = computed(() => inspect(source.value))
 const graph = computed(() => current.value.graph ?? inspect(valid.value).graph ?? inspect('spec: {nodes: []}').graph!)
 const locked = computed(() => !host.writable || !!current.value.issue)
 const blocked = computed(() => !!current.value.issue || graph.value.problems.length > 0)
 const view = shallowRef(current.value.issue ? 'Split' : 'Flow')
-if (current.value.graph) valid.value = initial
+if (current.value.graph) valid.value = initial.value
 selected.value = graph.value.nodes.find(n=>n.type==='jq')?.id ?? graph.value.nodes[0]?.id ?? ''
 const node = computed(()=>graph.value.nodes.find(n=>n.id===selected.value))
 const calls = computed(()=>graph.value.nodes.filter(n=>n.type==='call'))
@@ -74,11 +107,44 @@ function layout(vertical:boolean) {
   change(graph.value.layout(vertical))
   nextTick(()=>flow.value?.fit())
 }
+async function importFile() {
+  const input = picker.value
+  const file = input?.files?.[0]
+  if (!local || !host.writable || !input || !file) return
+  input.value = ''
+  const token = ++request
+  try {
+    const { text, graph } = await readYaml(file)
+    if (token !== request || !canLeave()) return
+    fileVersion.value++
+    filename.value = file.name
+    initial.value = baseline.value = text
+    history.value = []
+    future.value = []
+    pinned.value = false
+    retry.value = true
+    cursor.value = -1
+    marks.value = []
+    clipboard.value = []
+    events.value = []
+    breakpoint.value = ''
+    note.value = ''
+    selected.value = graph.nodes.find(n => n.type === 'jq')?.id ?? graph.nodes[0]?.id ?? ''
+    if (source.value === text) save()
+    else source.value = text
+  } catch (error) {
+    if (token === request) note.value = '匯入失敗，請確認為 UTF-8 Boxer YAML。' + String(error)
+  }
+}
 function download() {
   const a=document.createElement('a')
   a.href=URL.createObjectURL(new Blob([source.value],{type:'application/yaml'}))
-  a.download='composition.yaml'
+  a.download=filename.value
   a.click()
+  if (local) {
+    baseline.value = source.value
+    save()
+  }
   setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 const actions=computed(()=>[
@@ -91,7 +157,8 @@ const actions=computed(()=>[
   {label:'上下布局',disabled:locked.value,run:()=>layout(true)},
   {label:'驗證',disabled:false,run:()=>{if(blocked.value) locate();else note.value='✓ 通過畫布檢查'}},
   {label:'Run TestSuite',disabled:blocked.value,run:()=>lab.value?.runSuite()},
-  {label:'匯出 YAML',disabled:blocked.value,run:download},
+  ...(local ? [{label:'匯入 YAML',disabled:!host.writable,run:()=>picker.value?.click()}] : []),
+  {label:'匯出 YAML',disabled:!local && blocked.value,run:download},
 ].filter(a=>a.label.toLowerCase().includes(query.value.toLowerCase())))
 const code = useTemplateRef<HTMLTextAreaElement>('code')
 const pinned = shallowRef(false)
@@ -111,8 +178,14 @@ const status = computed(() => {
   return stale.value ? {} : result
 })
 function save() {
-  try { storage.save(source.value); saved.value = '已存本機' }
-  catch { saved.value = '儲存失敗，請重試' }
+  try {
+    storage.save(local ? fileDraft(filename.value, source.value, dirty.value) : source.value)
+    saved.value = '已存本機'
+    saveFailed.value = false
+  } catch {
+    saved.value = '儲存失敗，請重試'
+    saveFailed.value = true
+  }
 }
 watch(source, () => {
   if (current.value.graph) valid.value = source.value
@@ -151,7 +224,7 @@ function run(step: boolean) {
   flow.value?.reveal(selected.value)
 }
 function cancel() {
-  change(initial,undefined,true)
+  if (canLeave()) change(initial.value,undefined,true)
 }
 </script>
 
@@ -164,10 +237,22 @@ function cancel() {
       <input autofocus v-model="query" placeholder="搜尋節點或命令" aria-label="搜尋節點或命令">
       <button v-for="a in actions" :disabled="a.disabled" :key="a.label" @click="panel?.close();a.run()">{{ a.label }}</button>
     </dialog>
-    <nav>
-      <b>{{ graph.name }}</b><small>Sandbox · {{ host.writable ? saved : '唯讀 · 無修改權限' }}</small>
+    <nav aria-label="編輯器工具列">
+      <div class="identity">
+        <b :title="graph.name">{{ graph.name }}</b>
+        <small :class="{ bad: saveFailed }">Sandbox · {{ host.writable ? saved : '唯讀 · 無修改權限' }}</small>
+      </div>
+      <div v-if="local" class="file-actions" role="group" aria-label="本機檔案">
+        <input ref="picker" hidden type="file" accept=".yaml,.yml" aria-label="選擇 YAML 檔案" @change="importFile">
+        <button @click="picker?.click()">匯入 YAML</button>
+        <button title="下載目前原文，包含尚未修正的錯誤" @click="download">匯出 YAML</button>
+        <div class="identity" role="status">
+          <b :title="filename">{{ filename }}</b>
+          <small :class="{ bad: dirty }">{{ dirty ? '變更尚未匯出' : '不會寫回原檔' }}</small>
+        </div>
+      </div>
       <span class="fill"></span>
-      <div class="tabs">
+      <div class="tabs" role="group" aria-label="編輯檢視">
         <button v-for="tab in ['Flow','Split','YAML']" :key="tab" :aria-pressed="view === tab" @click="view = tab">{{ tab }}</button>
       </div>
       <button @click="lab?.open(true)">jq Playground</button>
@@ -195,12 +280,12 @@ function cancel() {
       <button @click="showTrace = !showTrace">示範時間軸 {{ events.length }}</button>
     </div>
     <p v-if="note" class="bad" role="alert">{{ note }}</p>
-    <div class="workspace">
+    <div :key="fileVersion" class="workspace">
       <Flow v-show="view !== 'YAML'" ref="flow" :graph="graph" :marks="marks" @toggle="toggle" :locked="locked" :pinned="pinned"
         :model-value="selected" :status="status" @update:model-value="focusNode" @change="change" @error="note=$event" @commands="commands" />
       <section v-if="view !== 'Flow'" class="source">
         <div class="strip">
-          <b>composition.yaml</b>
+          <b class="filename" :title="filename">{{ filename }}</b>
           <button :disabled="locked" @click="change(source+'\nbroken: [')">插入錯誤</button>
           <button :disabled="!current.issue || !host.writable" @click="change(valid,undefined,true)">還原有效版</button>
         </div>
