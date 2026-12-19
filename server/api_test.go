@@ -164,10 +164,10 @@ func TestManagement(t *testing.T) {
 		call(404, "GET", compositionRoot+"/private/flows/"+item.FlowID+"/draft", nil, "")
 		call(422, "POST", f+"/validate", object{"draftVersion": 1, "target": "kong"}, "")
 		validate := object{"draftVersion": 1, "target": exportTarget}
-		// Retry is valid in Composition but unsupported by konggen.
+		// Composition allows call headers, but konggen rejects them.
 		var unsupported struct{ FlowID string }
-		retry := strings.Replace(sampleComposition, "method: GET\n      path:", "method: GET\n      retry: {maxAttempts: 2}\n      path:", 1)
-		read(call(201, "POST", collection, object{"yaml": retry}, ""), &unsupported)
+		withHeaders := strings.Replace(sampleComposition, "type: call", "type: call\n      headers: {Accept: application/json}", 1)
+		read(call(201, "POST", collection, object{"yaml": withHeaders}, ""), &unsupported)
 		rejected := call(422, "POST", collection+"/"+unsupported.FlowID+"/validate", validate, "")
 		if !strings.Contains(rejected.Body.String(), `"path":"target"`) {
 			t.Fatal(rejected.Body)
