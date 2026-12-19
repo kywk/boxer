@@ -1,10 +1,27 @@
 # B4 U1　Manager 與共用 Editor
 
-適用於 Kong Enterprise 3.10.0.0 GUI，安裝程式會檢查 build.sha1 與入口。從本目錄建置並指定共用 Editor，輸出路徑須尚未存在。
+適用於 Kong Enterprise 3.10.0.0 GUI，安裝程式會檢查 build.sha1 與入口。從本目錄使用[離線部署流程](../../docs/composition/deployment.md)已校驗的 UI 套件。將 `prefix` 設為實際安裝父目錄，宿主腳本與 UI 須來自同一版原始碼，輸出路徑須尚未存在。
 
 ```sh
-(cd ../b1 && npm ci && npm run build)
-sh install.sh /usr/local/kong/gui /tmp/new-gui ../b1/dist
+web="${prefix:?請先設定安裝父目錄}/boxer-manager-ui-rc1/web"
+test -s "$web/engine/boxer.wasm" && test -s "$web/engine/worker.js" &&
+  sh install.sh /usr/local/kong/gui /tmp/new-gui "$web"
+```
+
+若從原始碼建置，請在具備 Go、npm 快取的隔離副本執行以下指令。保留 `contracts`、`frontend/b1` 與 `frontend/manager-integration` 的相對位置。Vite 只複製既有的引擎檔案，須先建置 WASM 與配套的 worker。
+
+```sh
+(
+  set -eu
+  cd ../b1
+  export GOWORK=off GOTOOLCHAIN=local GOPROXY=off GONOPROXY=none GOSUMDB=off CGO_ENABLED=0
+  export npm_config_offline=true
+  npm ci --offline --no-audit --no-fund --engine-strict
+  GOFLAGS='-mod=readonly -buildvcs=false' sh engine/build.sh
+  npm run build -- --base=./
+  test -s dist/engine/boxer.wasm
+  test -s dist/engine/worker.js
+) && sh install.sh /usr/local/kong/gui /tmp/new-gui ../b1/dist
 ```
 
 將輸出目錄放入新映像的 `/usr/local/kong/gui`，保留原映像供回退。省略第三參數會安裝唯讀預覽器。僅安裝已審查的同源程式。

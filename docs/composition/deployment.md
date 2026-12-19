@@ -6,14 +6,14 @@
 
 | 套件 | 來源及內容 | 版本與相依 |
 |---|---|---|
-| `boxer-<版本>.tar.gz` | `kong/plugins/boxer` 的全部 Lua 模組、外掛說明、預檢程式、Dockerfile | 由 `handler.lua` 的 `VERSION` 決定。需目標 Kong 及 Lua/OpenResty 相依 |
+| `boxer-<版本>.tar.gz` | `kong/plugins/boxer` 的全部 Lua 模組、外掛說明、預檢程式、Dockerfile | 由 `handler.lua` 的 `VERSION` 決定。需目標 Kong、Lua/OpenResty 及原生 jq 執行環境 |
 | `boxer-jq-<版本>.tar.gz` | `kong/plugins/boxer-jq` 的 Lua 模組（含 `worker.lua`）、說明、預檢程式、Dockerfile | 獨立版本與原生 jq 執行環境。可單獨安裝 |
-| `boxer-cli-<版本>-<GOOS>-<GOARCH>.tar.gz` | `contracts/cmd/boxer` 的執行檔、模組鎖定檔、合成 YAML 範例 | 發行人員提供版本標籤，依實際 Go 工具鏈與目標平台編譯 |
-| `boxer-manager-ui-<版本>.tar.gz` | 選配的 `web/index.html`、靜態資產及 npm 鎖定檔 | 發行人員提供版本標籤，預設來源為 `frontend/b1` |
+| `boxer-cli-<版本>-<GOOS>-<GOARCH>.tar.gz` | `bin/boxer`、`bin/boxer-jq-config`、模組鎖定檔、合成 YAML 範例 | 發行人員提供版本標籤，依實際 Go 工具鏈與目標平台編譯 |
+| `boxer-manager-ui-<版本>.tar.gz` | 選配的 `web/index.html`、靜態資產、`web/engine/{boxer.wasm,worker.js}` 及 Go／npm 鎖定檔 | 發行人員提供版本標籤，預設來源為 `frontend/b1` |
 
 每份套件內含 `COMPONENT`、`VERSION`、`BUILDINFO.txt`、逐檔 `SHA256SUMS`，外掛另有 `KONG_VERSION`。`BUILDINFO.txt` 記錄直接引用的 Lua 模組、已知原生路徑與符號，或 Go／Node 的建置資訊。壓縮檔旁有 `.tar.gz.sha256`。每個外掛套件獨立收錄該外掛的 Lua 原始碼及說明／授權檔，CLI 與 UI 使用各自鎖定檔。封裝排除建置主機的延伸屬性與 ACL。正式版的機密、部署環境、資料庫與測試實收資料另行保管。
 
-目前 Boxer handler 為 `0.6.0`（D6 的 `plan`／`plan_hash`），已存在的新版 CLI `generate kong` 則輸出 `mode`、`nodes`、`services`。兩者須待相應 Gateway 實作合併後核對。`boxer-jq` 為 `0.1.0`。目前 `frontend/b1` 使用合成資料及 Manager 宿主替身。這些版本、欄位及宿主狀態依實際工作樹更新。參閱[舊外掛安裝說明](../../kong/README.md)、[jq 外掛](../../kong/plugins/boxer-jq/README.md)、[Manager 入口紀錄](../../frontend/b1/manager/README.md)。
+整合版 `boxer` 仍為 `0.6.0`，支援舊版 `plan`／`plan_hash` 與 `generate kong` 產出的 aggregate／proxy 圖。請以套件摘要和實際 Schema 辨識同版號的不同建置。`boxer` 內建自己的 jq worker，無須另裝 [boxer-jq](../../kong/plugins/boxer-jq/README.md) 才能執行圖中的 jq 節點。`boxer-jq` 為獨立的 HTTP 本文轉換外掛。
 
 ## 2. 建置候選套件
 
@@ -39,7 +39,7 @@ out="$PWD/dist/composition/rc1"
 外掛預設目標精確版本為 Kong `3.10.0.0`。測試其他映像時，以 `KONG_EXPECTED_VERSION=<實際版本>` 呼叫外掛打包，並重新執行所有相依及流量檢查。這個值是預檢比對目標，支援矩陣由實測證據決定。
 
 - CLI 以 `contracts/go.mod` 指定的 Go 版本為準（目前 Go 1.23）。在暫存來源執行 `go mod verify` 及 `go build -mod=readonly -trimpath -buildvcs=false`，設定 `CGO_ENABLED=0`、`GOWORK=off`、`GOTOOLCHAIN=local`、`GOPROXY=off`、`GONOPROXY=none`、`GOSUMDB=off`。離線建置以先前取得且經查核的 `go.sum` 與本機模組快取為基礎，鎖定檔變更即停止。`BUILDINFO.txt` 包含 `go version -m` 的套件版本、雜湊與目標平台。
-- 選配 UI 在暫存來源以 `npm ci --offline --no-audit --no-fund --engine-strict` 及 `npm run build -- --base=./` 建置。保存 `package-lock.json`，排除本機 `.env*`、`.npmrc`、既有 `node_modules` 與 `dist`。目前原型使用 Node 22.23.1。合併後若 UI 專案位於其他位置，可在版本標籤後加上實際的 `frontend/...` 路徑。
+- UI 也需要上述 Go 工具鏈及模組快取。腳本在隔離副本保留 `contracts`、B1 與 Manager 共用模組的相對位置，排除既有 `public/engine`、`dist`、`node_modules`、`.env*`、`.npmrc`。依序執行 `npm ci --offline --no-audit --no-fund --engine-strict`、`sh engine/build.sh`、`npm run build -- --base=./`，確認輸出的 WASM 和 worker 均非空且與新建置的檔案一致。自訂 UI 路徑須提供同樣的建置入口與產物。
 - 需要在無網路的建置機重新編譯時，先由有授權網路的建置準備機依鎖定檔執行 `GOWORK=off GOTOOLCHAIN=local go mod download`（在 `contracts`）及 `npm ci --no-audit --no-fund`（在所選 UI 目錄），保存對應平台的依賴快取，離線機以 `GOMODCACHE`、`GOCACHE`、`npm_config_cache` 指向已準備的快取。缺少相依時補齊快取後再建置。安裝預編譯的 CLI、靜態 UI 或 Lua 套件時可省去上述建置工具鏈。
 
 ## 3. 離線安裝與校驗
@@ -92,8 +92,8 @@ sh "$jq_dir/check-kong.sh"
 
 | 原生相依 | 查核方式 |
 |---|---|
-| Boxer 現有 D6 Lua | Kong PDK、cjson、resty.http、resty.sha256、resty.string、ngx.ssl、resty.openssl.hmac 與 OpenSSL `CRYPTO_memcmp`。預檢載入 handler 及其相依並查核該符號 |
-| `boxer-jq` | Linux、ngx.pipe、`/usr/bin/prlimit`、`/usr/local/bin/luajit`、`/usr/local/kong/lib/libjq.so.1`、`libseccomp.so.2`。預檢執行實際 worker 的固定 JSON 轉換，使用與 handler 相同的 CPU／記憶體限制、乾淨程序環境與 seccomp 政策 |
+| `boxer` 額外相依 | Kong PDK、cjson、resty.http、resty.sha256、resty.string、ngx.ssl、resty.openssl.hmac 與 OpenSSL `CRYPTO_memcmp`。預檢載入 handler 及其相依並查核該符號 |
+| `boxer` 與 `boxer-jq` 各自必備 | Linux、ngx.pipe、`/usr/bin/prlimit`、`/usr/local/bin/luajit`、`/usr/local/kong/lib/libjq.so.1`、`libseccomp.so.2`。預檢執行實際 worker 的固定 JSON 轉換，使用與 handler 相同的 CPU／記憶體限制、乾淨程序環境與 seccomp 政策 |
 | 其他候選映像 | 記錄精確版號、架構、映像 ID／digest、LuaJIT、libjq 檔名／SHA-256、libseccomp 版本。原生元件由目標基礎映像提供，須符合 `worker.lua` 的 jv ABI。缺件、版本不符或 worker 探測失敗時停止套用 |
 
 ### Docker 隔離驗證及離線映像
@@ -173,6 +173,10 @@ examples="$cli_dir/examples"
 work="$PWD/composition-output"
 mkdir -p "$work"
 
+# 選配的 HTTP 本文轉換委派，部署前依目標環境更新能力宣告
+"$cli_dir/bin/boxer-jq-config" validate < "$examples/delegation.yaml" &&
+  "$cli_dir/bin/boxer-jq-config" export < "$examples/delegation.yaml" > "$work/boxer-jq.yaml"
+
 "$cli" validate "$examples/composition.yaml" --env "$examples/environment.yaml" --target kong
 "$cli" simulate "$examples/composition.yaml" --env "$examples/environment.yaml" --suite "$examples/tests.yaml" --case active-only
 "$cli" test "$examples/composition.yaml" --env "$examples/environment.yaml" --suite "$examples/tests.yaml"
@@ -187,14 +191,16 @@ mkdir -p "$work"
 
 範例環境使用保留網域，供離線模擬與匯出。實機部署前需核准實際服務綁定、目的地及機密參照。`generate kong` 的 `kong.yaml` 與 `dependencies.yaml` 是版本化部署輸入，先比對目標 Schema 與外掛範圍，再由部署流程納入完整站台設定。
 
-UI 為選配靜態資產，可依相同方式安裝後由核准的 HTTP(S) 宿主提供 `web/`。使用相對資產路徑以利宿主掛載。本機原型預覽可執行下列指令。
+UI 為選配靜態資產，可依相同方式安裝後由核准的 HTTP(S) 宿主提供 `web/`。使用相對資產路徑以利宿主掛載。已安裝上述 CLI 時，可用本機編輯器預覽。
 
 ```sh
 sh "$release" install ./boxer-manager-ui-rc1.tar.gz "$prefix"
-python3 -m http.server 8080 --bind 127.0.0.1 --directory "$prefix/boxer-manager-ui-rc1/web"
+web="$prefix/boxer-manager-ui-rc1/web"
+test -s "$web/engine/boxer.wasm" && test -s "$web/engine/worker.js" &&
+  "$cli" editor "$examples/composition.yaml" --dist "$web" --addr 127.0.0.1:8080
 ```
 
-Manager 真實整合仍需宿主提供已授權的實例上下文、來源、版本比對、儲存與返回介面。管理權杖留在宿主後端，靜態檔只提供瀏覽器資產。非受管模式以團隊保存的 YAML、環境、測試及 CLI 匯出檔交付，已生效流量獨立於選配管理服務運作。
+整合 Kong Manager 時，依[宿主安裝說明](../../frontend/manager-integration/README.md)將完整的 `web/` 交給同版 `install.sh`。宿主需提供已授權的實例上下文、來源、版本比對、儲存與返回介面。管理權杖留在宿主後端，靜態檔只提供瀏覽器資產。非受管模式以團隊保存的 YAML、環境、測試及 CLI 匯出檔交付，已生效流量獨立於選配管理服務運作。
 
 ## 5. 部署前檢查及三種拓撲
 
@@ -218,7 +224,13 @@ Manager 真實整合仍需宿主提供已授權的實例上下文、來源、版
 4. 重跑 `release.sh verify`、`check-kong.sh`、Schema 讀回及實際路由探測。核對各節點前版設定、角色、機密使用與行為。全部預期節點一致才開放流量，其餘維持隔離。管理資料庫復原須在隔離環境核對線上實況再恢復工作程序。
 5. 獨立 Go 服務成對回到前版執行檔／映像及授權的相容環境。CLI 使用前版版本目錄，Manager UI 切回前版 `web/` 及對應宿主版本。重新驗證相容的來源、測試及實際回應。保留本次的新舊套件與稽核證據以便追查。
 
-## 7. 本次最小驗證與待完成範圍
+## 7. 驗證範圍
+
+整合版以隔離副本驗證封裝前的內容。Vite 轉換 111 個模組，使用 `web/engine` 產物執行 `engine/check.mjs` 通過模擬、jq、逾時與復原測試。兩支 CLI 通過 Kong 靜態驗證與委派 validate／export。兩個外掛在無網路的 Kong Enterprise 3.10.0.0 容器各自回傳 `{"trace":["probe"]}`。最終封存檔、安裝與實際流量須另驗。
+
+### 合併前的歷史紀錄
+
+以下測試與摘要僅適用於舊建置，不可用來驗收整合版。
 
 2026-12-20 於隔離工作樹執行。建置機為 darwin/arm64，Go 1.23.12、Node 22.23.1、npm 10.9.8。Docker 使用本機 Linux/arm64 `kong/kong-gateway:3.10.0.0`，採無授權模式。暫用容器均採唯讀掛載、停用網路、無發布埠與 `--rm`。
 
