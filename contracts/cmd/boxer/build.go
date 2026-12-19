@@ -30,11 +30,6 @@ func deliver(cmd, target, module, out, addr, platform string, flows []*flow, e *
 		if target == "kong" {
 			err = konggen.WriteProject(dir, flows, e)
 		} else {
-			for _, f := range flows {
-				if err := checkGo(f); err != nil {
-					return err
-				}
-			}
 			err = gogen.WriteProject(dir, module, flows, e)
 		}
 		if err != nil {
@@ -94,33 +89,6 @@ func deliver(cmd, target, module, out, addr, platform string, flows []*flow, e *
 		}
 	}
 	return 0, nil
-}
-
-// Reject execution options absent from the generated runtime, including
-// explicit zero-valued policies. The generator checks the dependency graph.
-func checkGo(f *flow) error {
-	if f.Spec.TimeoutMS != 0 || f.Spec.MaxCalls != 0 || f.Spec.MaxConcurrent != 0 {
-		return fmt.Errorf("%w: %s [go] flow limits", errCapability, f.File)
-	}
-	var src struct {
-		Spec struct{ Nodes []map[string]any }
-	}
-	if err := f.Source.Decode(&src); err != nil {
-		return err
-	}
-	for i, n := range f.Spec.Nodes {
-		for field := range src.Spec.Nodes[i] {
-			switch field {
-			case "id", "type", "service", "method", "path", "inputs", "jq", "outputMode", "status", "headers":
-			default:
-				return fmt.Errorf("%w: %s [go] node %s field %s", errCapability, f.File, n.ID, field)
-			}
-		}
-		if n.Type == "call" && len(n.Headers) > 0 {
-			return fmt.Errorf("%w: %s [go] node %s headers", errCapability, f.File, n.ID)
-		}
-	}
-	return nil
 }
 
 func compile(dir, platform string) (string, string, error) {

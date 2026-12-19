@@ -66,14 +66,55 @@ func TestProject(t *testing.T) {
 		}
 	}
 	put(t, path("proxy.yaml"), strings.Replace(proxyFlow, "  nodes:\n", "  nodes:\n    - {id: ignored, type: static, value: true}\n", 1))
-	for _, target := range []string{"go", "kong"} {
-		check(4, "generate", target, root, "--out", path("bad"))
-		if _, err := os.Stat(path("bad")); !os.IsNotExist(err) {
-			t.Fatal("partial output")
-		}
+	check(0, "generate", "go", root, "--out", path("static"))
+	check(4, "generate", "kong", root, "--out", path("bad"))
+	if _, err := os.Stat(path("bad")); !os.IsNotExist(err) {
+		t.Fatal("partial Kong output")
 	}
 	put(t, path("boxer.yaml"), "flows: [../proxy.yaml]\nenv: environment.yaml")
 	check(2, "validate", root)
+}
+
+func TestGoCapabilities(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "flow.yaml")
+	env := "../../../docs/composition/examples/environment.yaml"
+	out := filepath.Join(root, "generated")
+	const source = `apiVersion: boxer/v1
+kind: Composition
+metadata: {name: detail}
+spec:
+  mode: aggregate
+  endpoint: {method: GET, path: /detail}
+  maxCalls: 2
+  nodes:
+    - id: detail
+      type: call
+      service: customer-api
+      method: GET
+      path: /detail
+      headers: {Accept: application/json}
+      timeoutMs: 500
+      retry: {maxAttempts: 2}
+    - {id: result, type: response, status: 200, inputs: {body: detail.body}}
+`
+	validate := []string{"validate", file, "--env", env}
+	generate := []string{"generate", "go", file, "--env", env, "--module", "example.org/detail", "--out", out}
+	put(t, file, strings.Replace(source, "Accept:", "X-Unknown:", 1))
+	for _, args := range [][]string{validate, generate} {
+		if code, err := run(args); code != 4 || err == nil || !strings.Contains(err.Error(), "unsupported header") {
+			t.Fatalf("%v: got %d %v", args, code, err)
+		}
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatal("partial Go output")
+	}
+	put(t, file, source)
+	for _, args := range [][]string{validate, generate} {
+		if code, err := run(args); code != 0 || err != nil {
+			t.Fatalf("%v: got %d %v", args, code, err)
+		}
+	}
 }
 
 func TestEditorFiles(t *testing.T) {
