@@ -6,11 +6,13 @@ local strings = { type="map", keys={type="string"}, values={type="string"} }
 local node = {
   type="record", fields={
     { id={type="string", required=true} },
-    { type={type="string", required=true, one_of={"call","jq","response"}} },
+    { type={type="string", required=true, one_of={"call","jq","response","service_request"}} },
     { service={type="string"} },
     { method={type="string"} },
     { path={type="string"} },
     { inputs=strings },
+    { after={type="array", elements={type="string"}, len_max=50} },
+    { timeoutMs={type="integer", between={1,3000}} },
     { jq={type="string", len_max=4096} },
     { outputMode={type="string"} },
     { status={type="integer"} },
@@ -31,16 +33,21 @@ return {
     { config = {
       type = "record",
       fields = {
-        { mode = { type="string", one_of={"aggregate"} } },
+        { mode = { type="string", one_of={"aggregate","proxy"} } },
+        { upstream = { type="string" } },
+        { method = { type="string" } },
+        { timeoutMs = { type="integer", between={1,10000} } },
+        { maxCalls = { type="integer", between={1,30} } },
+        { maxConcurrent = { type="integer", between={1,10} } },
         { path = { type="string" } },
         { services = strings },
-        { nodes = { type="array", len_min=4, len_max=4, elements=node } },
+        { nodes = { type="array", len_min=1, len_max=50, elements=node } },
         { plan = { type = "string", len_max = 65536 } },
         { plan_hash = { type = "string", len_eq = 64, match = "^[0-9a-f]+$" } },
       },
       entity_checks = {
         { custom_entity_check = {
-          field_sources = { "plan", "plan_hash", "mode", "path", "services", "nodes" },
+          field_sources = { "plan", "plan_hash", "mode", "path", "services", "nodes", "method", "upstream", "timeoutMs", "maxCalls", "maxConcurrent" },
           fn = function(conf)
             local plan, err = validate(conf)
             return plan ~= nil, err

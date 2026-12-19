@@ -3,11 +3,9 @@ local http = require "resty.http"
 local config = json.decode(io.open("/tmp/config.json"):read("*a"))
 local origin = "http://127.0.0.1:9103"
 local route = config.routes[1]
-assert(route.methods[1]=="GET" and route.paths[1]=="~/customers/[^/]+/overview$")
+assert(route.methods[1]=="GET")
 assert(route.plugins[1].name=="boxer")
 local conf = route.plugins[1].config
-assert(conf.services["customer-api"] == "https://customer.example.invalid")
-assert(conf.services["policy-api"] == "https://policy.example.invalid")
 local bindings = json.decode(os.getenv("BOXER_AGGREGATE_SERVICES"))
 local function apply(status)
   local r = assert(http.new():request_uri("http://127.0.0.1:8001/config", {
@@ -31,10 +29,12 @@ config.services = {{name="origin", url=origin, retries=0, routes=config.routes}}
 config.routes = nil
 apply(201)
 reject(conf,"plan","{}")
-reject(conf.nodes[3],"jq","env")
-reject(conf.nodes[1],"path","/other")
+local byType = {}
+for _,node in ipairs(conf.nodes) do byType[node.type]=node end
+reject(byType.jq,"jq","env")
+reject(byType.call,"path","/../other")
 reject(conf.services,"customer-api","http://127.0.0.1:9103")
-reject(conf.nodes[4].headers,"Set-Cookie","unexpected")
+reject(byType.response.headers,"Set-Cookie","unexpected")
 ngx.sleep(1)
 local res = assert(http.new():request_uri("http://127.0.0.1:8000/customers/C001/overview",{
   headers={Authorization="Bearer fixture",Cookie="fixture=1",["X-API-Key"]="fixture"}

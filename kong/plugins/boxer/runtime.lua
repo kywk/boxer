@@ -18,28 +18,39 @@ local function validate(plan)
   return ok
 end
 
-local function read(client, target, request, token)
+local function read(client, target, request, token, graph)
   if target.ssl_client_cert and type(client.sock.setclientcert) ~= "function" then return nil end
   local ok, err = client:connect(target)
   if not ok then return nil, err end
   local res
   res, err = client:request(request)
   if not res then return nil, err end
-  if token and res.status ~= 200 then return nil end
-  if res.status == 204 then return json.null end
-  if res.status == 502 or res.status == 503 or res.status == 504 then return nil, "retry" end
-  if res.status < 200 or res.status >= 300 then return nil end
+  if graph then
+    if graph ~= "proxy" and (res.status < 200 or res.status >= 300) then return nil end
+    if res.status == 204 or res.status == 304 then
+      return {status=res.status, body=json.null}
+    end
+  else
+    if token and res.status ~= 200 then return nil end
+    if res.status == 204 then return json.null end
+    if res.status == 502 or res.status == 503 or res.status == 504 then return nil, "retry" end
+    if res.status < 200 or res.status >= 300 then return nil end
+  end
   local chunks, size = {}, 0
   while true do
     local chunk, problem = res.body_reader(8192)
     if problem then return nil, problem end
     if not chunk then break end
     size = size + #chunk
-    if size > (token and 65536 or limit) then return nil, "limit" end
+    if size > (token and 65536 or graph and 262144 or limit) then return nil, "limit" end
     chunks[#chunks + 1] = chunk
   end
   local raw = table.concat(chunks)
   local value = json.decode(raw)
+  if graph then
+    if value == nil or not policy.unique(raw) then return nil end
+    return {status=res.status, body=value}
+  end
   if token then
     if value and policy.unique(raw) then return auth.bearer(value) end
     return nil
@@ -48,7 +59,7 @@ local function read(client, target, request, token)
 end
 
 -- Socket timeouts alone restart on each chunk. Race the whole call against one timer.
-local function fetch(target, request, deadline, token)
+local function fetch(target, request, deadline, token, graph)
   local budget = deadline - ngx.now()
   if budget <= 0 then return nil, "timeout" end
   local client = http.new()
@@ -57,7 +68,7 @@ local function fetch(target, request, deadline, token)
     ngx.sleep(budget)
     return nil, "timeout"
   end)
-  local call = ngx.thread.spawn(read, client, target, request, token)
+  local call = ngx.thread.spawn(read, client, target, request, token, graph)
   local ok, value, err = ngx.thread.wait(call, timer)
   ngx.thread.kill(timer)
   ngx.thread.kill(call)
