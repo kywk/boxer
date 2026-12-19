@@ -119,3 +119,57 @@ test('複製子圖更新內部 Port，外部相依保留並提示失效', () => 
   assert.deepEqual(copy.nodes.at(-1).inputs,{customer:'customer.body',policies:'policies_copy1.body'})
   assert.equal(graph(copy.remove('customer')).problems.some(p=>p.id==='compose_copy1'),true)
 })
+
+import { existsSync } from 'node:fs'
+import { Worker } from 'node:worker_threads'
+import { fixtures, sampleInputs } from './prototype/offline.ts'
+
+const suite = readFileSync(new URL('./prototype/tests.yaml', import.meta.url),'utf8')
+const env = readFileSync(new URL('./prototype/environment.yaml', import.meta.url),'utf8')
+const caseName = 'active-only'
+const { mocks } = fixtures(suite,caseName)
+const inputs = graph(source).nodes.find(n=>n.type==='jq').inputs
+
+test('Pin 固定首筆 Mock，解除後讀取新值，缺樣本拒絕載入',()=>{
+  const edited = suite.replace('Alice','Bob')
+  const pin = {name:caseName,id:'customer',samples:mocks.customer}
+  const pinned = fixtures(edited,caseName,pin)
+  assert.equal(sampleInputs(inputs,fixtures(pinned.text,caseName).mocks).customer.name,'Alice')
+  assert.equal(sampleInputs(inputs,fixtures(edited,caseName).mocks).customer.name,'Bob')
+  assert.throws(()=>sampleInputs(inputs,{}))
+  assert.throws(()=>fixtures(edited,'missing'))
+})
+
+const wasm = new URL('./public/engine/boxer.wasm',import.meta.url)
+const worker = new URL('./public/engine/worker.js',import.meta.url)
+function execute(request) {
+  return new Promise((resolve,reject)=>{
+    const thread = new Worker(`
+      const {parentPort,workerData}=require('node:worker_threads')
+      globalThis.self=globalThis
+      self.postMessage=value=>parentPort.postMessage(value)
+      ${readFileSync(worker,'utf8')}
+      self.onmessage({data:workerData})
+    `,{eval:true,workerData:{request,wasm:readFileSync(wasm)}})
+    thread.once('error',reject)
+    thread.once('message',({value,error})=>{
+      thread.terminate()
+      if (error) reject(Error(error))
+      else resolve(value)
+    })
+  })
+}
+test('離線 WASM · active-only 回應、全套斷言及 jq', {
+  skip: !existsSync(wasm) && '需先建置 engine', timeout:15000
+},async()=>{
+  const request={op:'simulate',flow:source,env,suite}
+  const body={id:'C001',name:'Alice',activePolicies:['P001']}
+  assert.deepEqual(await execute({...request,caseName}),{status:200,headers:{'Content-Type':'application/json'},body})
+  assert.deepEqual(await execute(request),{passed:1})
+  const mismatch={...request,suite:suite.replace('Alice','Bob')}
+  assert.equal((await execute({...mismatch,caseName})).body.name,'Bob')
+  await assert.rejects(execute(mismatch))
+  const jq={op:'jq',filter:graph(source).nodes.find(n=>n.type==='jq').jq,input:sampleInputs(inputs,mocks),mode:'single'}
+  assert.deepEqual(await execute(jq),body)
+  await assert.rejects(execute({...jq,filter:'['}))
+})

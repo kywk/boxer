@@ -117,3 +117,18 @@
   .bx .editor .canvas {flex:none;height:560px}
   .bx .editor aside {width:100%}
 }
+
+.bx .editor dialog.lab {
+  width:min(1280px,96vw); max-height:92dvh; padding:20px;
+  & fieldset {border:0; padding:0; margin:0; min-width:0}
+  & .strip {padding-inline:0; border-block:1px solid var(--line)}
+  & .lab-columns {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin-top:16px}
+  & .lab-columns label {display:grid; gap:8px; font-weight:600}
+  & textarea {height:48dvh; padding:12px; background:var(--bg); tab-size:2}
+  & section {min-width:0; overflow:auto; max-height:56dvh}
+  & pre {white-space:pre-wrap; overflow-wrap:anywhere; margin-block:8px}
+  @media (max-width:850px) {
+    & .lab-columns {grid-template-columns:1fr}
+    & textarea {height:24dvh; min-height:140px}
+  }
+}
