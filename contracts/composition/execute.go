@@ -39,6 +39,8 @@ type Request struct {
 type Executor struct {
 	p      *plan
 	caller Caller
+	local  *localCache
+	mock   bool
 }
 
 func NewExecutor(f *Document[Flow], e *Document[Environment], allow func(string, string) bool, caller Caller) (*Executor, error) {
@@ -49,17 +51,18 @@ func NewExecutor(f *Document[Flow], e *Document[Environment], allow func(string,
 	if err := p.validate(f, e, allow); err != nil {
 		return nil, err
 	}
-	return &Executor{p, caller}, nil
+	return &Executor{p: p, caller: caller, local: new(localCache)}, nil
 }
 
 type execution struct {
 	*Executor
-	ctx    context.Context
-	stop   context.CancelCauseFunc
-	slots  chan struct{}
-	count  atomic.Int32
-	inputs map[string]any
-	nodes  map[string]func() (any, error)
+	ctx       context.Context
+	stop      context.CancelCauseFunc
+	slots     chan struct{}
+	count     *atomic.Int32
+	requestID func() string
+	inputs    map[string]any
+	nodes     map[string]func(*execution) (any, error)
 }
 
 func (x *Executor) Execute(ctx context.Context, req Request) (Reply, error) {
@@ -76,7 +79,28 @@ func (x *Executor) Execute(ctx context.Context, req Request) (Reply, error) {
 	values["request.body"] = req.Body
 	ctx, stop := context.WithCancelCause(deadline)
 	defer stop(nil)
-	run := &execution{Executor: x, ctx: ctx, stop: stop, slots: make(chan struct{}, cmp.Or(f.MaxConcurrent, 10)), inputs: values, nodes: map[string]func() (any, error){}}
+	run := &execution{
+		Executor: x, ctx: ctx, stop: stop, inputs: values,
+		count: new(atomic.Int32), slots: make(chan struct{}, cmp.Or(f.MaxConcurrent, 10)),
+		nodes:     map[string]func(*execution) (any, error){},
+		requestID: sync.OnceValue(func() string { return logID(req.Headers) }),
+	}
+	reply, err := run.execute(req)
+	if cause := context.Cause(ctx); cause != nil {
+		return Reply{}, cause
+	}
+	if err != nil && f.OnError.JQ != "" {
+		reply, err = run.handle(err)
+		if cause := context.Cause(ctx); cause != nil {
+			return Reply{}, cause
+		}
+	}
+	return reply, err
+}
+
+func (run *execution) execute(req Request) (Reply, error) {
+	x, ctx, values, f := run.Executor, run.ctx, run.inputs, run.p.flow
+	var err error
 	var response, serviceRequest string
 	for _, n := range x.p.order {
 		if n.Type == "response" {
@@ -85,7 +109,20 @@ func (x *Executor) Execute(ctx context.Context, req Request) (Reply, error) {
 		if n.Type == "service_request" {
 			serviceRequest = n.ID
 		}
-		run.nodes[n.ID] = sync.OnceValues(func() (any, error) { return run.eval(n) })
+		// A canceled branch must not poison memoized results used outside
+		// its scope. Shared nodes keep the request deadline and hard limits.
+		var once sync.Once
+		var value any
+		var nodeErr error
+		run.nodes[n.ID] = func(branch *execution) (any, error) {
+			once.Do(func() {
+				if x.p.consumers[n.ID] > 1 {
+					branch = run
+				}
+				value, nodeErr = branch.eval(n)
+			})
+			return value, nodeErr
+		}
 	}
 	if f.Mode == "proxy" {
 		body := req.Body
@@ -134,7 +171,7 @@ func (r *execution) resolve(ref string) (any, error) {
 	if get == nil {
 		return nil, fmt.Errorf("unresolved reference %s", ref)
 	}
-	value, err := get()
+	value, err := get(r)
 	if err != nil || !field {
 		return value, err
 	}
@@ -159,6 +196,10 @@ func (r *execution) eval(n Node) (any, error) {
 		return nil, &Failure{Code: "NODE", Category: n.Type, Node: n.ID, Message: msg}
 	}
 	switch n.Type {
+	case "cache":
+		return r.cacheNode(n, in)
+	case "log":
+		return r.logNode(n, in), nil
 	case "static":
 		return n.Value, nil
 	case "set":

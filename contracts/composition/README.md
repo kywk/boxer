@@ -73,11 +73,36 @@ proxy 的 upstream 對應 Environment.services 邏輯名稱。省略 service_req
 | parallel、allSettled | branches 有序引用清單。parallel.mode 預設 all，等待完成後傳遞錯誤。allSettled 輸出依序為 fulfilled/value 或 rejected/error。必要副作用失敗仍阻止成功回應 |
 | forEach | inputs.items 陣列，maxItems 預設與上限 20，concurrency 預設 1、上限 10。選 jq 單值運算（.item、.index）或 call 欄位搭配路徑 {item} 收集本文。onError 為 fail、skip、default 搭配 default 值、settled，保留輸入順序 |
 
-未知欄位與節點明拒。尚無完整 JSON Schema、子流程、流程錯誤處理器、failFast、提前回應、快取、OAuth、動態 URL、非 url 服務提供者、表單與 query DSL。一般相依節點循序求值，需明訂 parallel 或 forEach 才並行。未驗證正式 HTTP、Gateway 或跨目標一致性。
+### 快取、紀錄與錯誤處理
+
+Go 產碼請一併納入 `cache.go`、`recovery.go`，新增功能只使用 Go 標準庫。Environment 的 `spec.workspace` 可省略，未設定時使用空工作區。快取鍵包含環境名稱、工作區、流程名稱、公開或個人範圍、身分及動態純量鍵，以 JSON 編碼後取 SHA-256。獨立部署共用 Redis 時須給不同環境或工作區名稱。
+
+- `spec.cache: {backend: local, maxEntries: 128}` 是預設行為。每個 Executor 獨立，最多設定 1024 筆，JSON 合計上限 16 MiB，滿載先淘汰最早到期的項目。兩種後端每筆上限 2 MiB，ttlMs 預設 60000，可設 1 到 86400000。
+- `spec.cache: {backend: redis, address: 'redis.internal:6379'}` 需通過 `allow("redis", "redis://redis.internal:6379")`。每次操作一條 RESP2 TCP 連線，期限取一秒與流程剩餘時間較短者。僅支援可信私網內免驗證的單點 Redis，未支援 TLS、AUTH、叢集或瀏覽器直連。若要跨流程共用，須在各自的 cache 明訂相同 `sharedGroup`。
+- 預設由宿主將已驗證且含租戶範圍的身分透過 `composition.WithCacheIdentity(ctx, subject)` 傳給 Execute。未提供時依節點故障策略處理。只有整個環境快取皆為公開資料時才設 `cache.public: true`。模擬以 case.identity 指定身分，每案例建立空的本機快取，永不連線或寫正式紀錄。
+
+以下節點用於 aggregate，命中時略過 source，未命中時先呼叫再寫入。proxy 仍會執行原上游。
+
+```yaml
+- {id: read, type: cache, operation: get, inputs: {key: request.path.id}}
+- {id: source, type: call, service: customer-api, method: GET, path: '/{id}', inputs: {id: request.path.id}}
+- {id: save, type: cache, operation: set, inputs: {key: request.path.id, value: source.body}, ttlMs: 30000, onError: ignore}
+- {id: fresh, type: set, after: [save], inputs: {value: source.body}}
+- {id: pick, type: branch, inputs: {hit: read.hit}, jq: .hit, then: read.value, else: fresh}
+- {id: audit, type: log, inputs: {customer: pick}, requiredEffect: true}
+- {id: result, type: response, status: 200, inputs: {body: pick}}
+```
+
+- get 回傳 hit、value、error，支援快取 null，故障預設 `onError: miss`，也可選 fail。delete 僅需 inputs.key。set、delete 都要明訂 fail 或 ignore，後者保留遮罩後的 error。用 after、資料引用或 requiredEffect 安排執行。
+- log 使用標準 slog，保留節點 ID 與具名欄位，所有輸入值一律替換為 `[REDACTED]`。requestId 是 X-Request-ID 的 SHA-256 前 16 bytes，未提供時隨機產生，以十六進位表示。
+- `parallel` 的 all 可開啟 `failFast: true`。首個錯誤會停派並取消該區塊的專屬工作，共用節點仍遵循流程期限。已完成的副作用不回滾。
+- 流程可設 `spec.onError: {jq: '{status: 502, headers: {"X-Code": .error.code}, body: .error}'}`。只提供遮罩後的 .error，處理一次，須輸出 status（200–599）、body 與選填字串標頭。處理失敗回傳 ON_ERROR。硬上限、取消、逾時耗盡流程期限與 mock 樣本不足直接終止。
+
+未知欄位與節點明拒。尚無完整 JSON Schema、子流程、提前回應、OAuth、動態 URL、非 url 服務提供者、表單與 query DSL。一般相依節點循序求值，需明訂 parallel 或 forEach 才並行。未驗證正式 HTTP、Gateway 或跨目標一致性。
 
 ## P5
 
-以 `Parse[Flow]`、`Parse[Environment]`、`Parse[Suite]` 讀取[三份範例](../../docs/composition/examples/)。Source 留存 YAML 節點、順序、註解與位置。變更 editor.positions 不影響 Spec。把原始解析結果交給 `Validate(flow, env, allow)` 和 `ValidateSuite(suite, flow, env)`。allow 必須明確核准每個引用的服務與 URL，未提供時拒絕。套件不連線。
+以 `Parse[Flow]`、`Parse[Environment]`、`Parse[Suite]` 讀取[三份範例](../../docs/composition/examples/)。Source 留存 YAML 節點、順序、註解與位置。變更 editor.positions 不影響 Spec。把原始解析結果交給 `Validate(flow, env, allow)` 和 `ValidateSuite(suite, flow, env)`。allow 必須明確核准每個引用的服務與 URL，未提供時拒絕。解析與驗證不連線。
 
 | 單處變更 | Go 診斷位置 | 原因 |
 |---|---|---|

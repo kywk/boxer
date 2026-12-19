@@ -159,6 +159,14 @@ func (r *execution) collect(n Node, input any) (any, error) {
 	} else if n.Type == "allSettled" || n.Mode == "allSettled" {
 		policy = "settled"
 	}
+	var cancel context.CancelCauseFunc
+	if n.FailFast {
+		branch := *r
+		branch.ctx, cancel = context.WithCancelCause(r.ctx)
+		defer cancel(nil)
+		r = &branch
+		workers = cmp.Or(r.p.flow.MaxConcurrent, 10)
+	}
 	values := make([]any, size)
 	errs := make([]error, size)
 	var next atomic.Int32
@@ -177,6 +185,10 @@ func (r *execution) collect(n Node, input any) (any, error) {
 					values[i], errs[i] = r.item(n, items[i], i)
 				} else {
 					values[i], errs[i] = r.resolve(n.Branches[i])
+				}
+				if errs[i] != nil && cancel != nil {
+					stopped.Store(true)
+					cancel(errs[i])
 				}
 				if errs[i] != nil && policy == "fail" && n.Type == "forEach" {
 					stopped.Store(true)

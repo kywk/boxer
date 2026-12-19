@@ -30,6 +30,7 @@ type Flow struct {
 	MaxCalls      int `yaml:"maxCalls"`
 	MaxConcurrent int `yaml:"maxConcurrent"`
 	Nodes         []Node
+	OnError       struct{ JQ string } `yaml:"onError"`
 }
 type Endpoint struct{ Method, Path string }
 type Node struct {
@@ -50,7 +51,10 @@ type Node struct {
 	SuccessStatuses                     []int `yaml:"successStatuses"`
 	Retry                               Retry
 	OnError                             string `yaml:"onError"`
-	RequiredEffect                      bool   `yaml:"requiredEffect"`
+	Operation                           string
+	TTLMS                               int  `yaml:"ttlMs"`
+	FailFast                            bool `yaml:"failFast"`
+	RequiredEffect                      bool `yaml:"requiredEffect"`
 }
 type Retry struct {
 	MaxAttempts         int `yaml:"maxAttempts"`
@@ -65,8 +69,10 @@ type Schema struct {
 }
 type Service struct{ Provider, URL string }
 type Environment struct {
-	Services map[string]Service
-	Kong     struct{ Plugins struct{ JQ string } }
+	Workspace string
+	Cache     CacheConfig
+	Services  map[string]Service
+	Kong      struct{ Plugins struct{ JQ string } }
 }
 type Suite struct {
 	Composition, Environment string
@@ -75,6 +81,7 @@ type Suite struct {
 type Case struct {
 	Name        string
 	Request     Endpoint
+	Identity    string
 	RequestBody any  `yaml:"requestBody"`
 	RepeatLast  bool `yaml:"repeatLast"`
 	Mocks       map[string][]Reply

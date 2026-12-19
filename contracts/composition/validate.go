@@ -36,10 +36,13 @@ func ValidateWithWarnings(flow *Document[Flow], env *Document[Environment], allo
 }
 
 type plan struct {
-	flow     Flow
-	services map[string]Service
-	order    []Node
-	unused   []Diagnostic
+	consumers                    map[string]int
+	flow                         Flow
+	cache                        CacheConfig
+	environment, workspace, name string
+	services                     map[string]Service
+	order                        []Node
+	unused                       []Diagnostic
 }
 
 func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow func(string, string) bool) error {
@@ -48,6 +51,12 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 	src := lookup(flow.Source.Content[0], "spec")
 	if len(spec.Nodes) > 50 || !limit(src, "timeoutMs", spec.TimeoutMS, 10000) || !limit(src, "maxCalls", spec.MaxCalls, 30) || !limit(src, "maxConcurrent", spec.MaxConcurrent, 10) {
 		return problem(flow.File, src, "", "spec", "invalid flow limits")
+	}
+	p.cache, p.environment, p.workspace, p.name = env.Spec.Cache, env.Metadata.Name, env.Spec.Workspace, flow.Metadata.Name
+	if h := lookup(src, "onError"); h != src || spec.OnError.JQ != "" {
+		if _, err := compile(spec.OnError.JQ); err != nil {
+			return problem(flow.File, h, "", "onError.jq", err.Error())
+		}
 	}
 	proxy := spec.Mode == "proxy"
 	requestIndex := -1
@@ -114,6 +123,44 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 		has := func(key string) bool { return lookup(raw, key) != raw }
 		var fields []string
 		switch n.Type {
+		case "log":
+			fields = []string{"requiredEffect"}
+			for key := range n.Inputs {
+				if !identifier.MatchString(key) {
+					return fail(i, "inputs", "expected field names")
+				}
+			}
+		case "cache":
+			fields = []string{"operation", "onError", "requiredEffect"}
+			if !p.cache.valid(allow) {
+				return fail(i, "operation", "invalid or unauthorized environment cache")
+			}
+			if n.Inputs["key"] == "" {
+				return fail(i, "inputs.key", "missing cache key")
+			}
+			count := 1
+			switch n.Operation {
+			case "get":
+				if !slices.Contains([]string{"", "miss", "fail"}, n.OnError) {
+					return fail(i, "onError", "expected miss or fail")
+				}
+			case "set":
+				fields = append(fields, "ttlMs")
+				count = 2
+				if n.Inputs["value"] == "" || !limit(raw, "ttlMs", n.TTLMS, 86400000) {
+					return fail(i, "inputs", "expected value and valid TTL")
+				}
+				fallthrough
+			case "delete":
+				if n.OnError != "fail" && n.OnError != "ignore" {
+					return fail(i, "onError", "expected fail or ignore")
+				}
+			default:
+				return fail(i, "operation", "expected get, set or delete")
+			}
+			if len(n.Inputs) != count {
+				return fail(i, "inputs", "unexpected cache input")
+			}
 		case "static":
 			fields = []string{"value"}
 			if !has("value") || len(n.Inputs) != 0 {
@@ -130,6 +177,9 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 			}
 		case "merge", "parallel", "allSettled":
 			fields = []string{"branches"}
+			if n.Type == "parallel" && n.Mode != "allSettled" {
+				fields = append(fields, "failFast")
+			}
 			if n.Type != "allSettled" {
 				fields = append(fields, "mode")
 			}
@@ -296,6 +346,7 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 	if response < 0 {
 		return problem(flow.File, src, "", "nodes", "missing response")
 	}
+	consumers := make(map[string]int)
 	state := make([]int, len(nodes))
 	var visit func(int) error
 	visit = func(i int) error {
@@ -317,6 +368,7 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 			if id == "request" && !control && strings.HasPrefix(part, "path.") && params[strings.TrimPrefix(part, "path.")] {
 				return nil
 			}
+			consumers[id]++
 			j, exists := ids[id]
 			if !exists {
 				return fail(i, field, "unknown reference "+ref)
@@ -329,7 +381,9 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 					return err
 				}
 			}
-			if nodes[j].Type == "response" || (control && has) || (!control && has && !(nodes[j].Type == "call" && (part == "body" || part == "status" || part == "headers" || part == "durationMs" || part == "error" || part == "skipped"))) {
+			callField := nodes[j].Type == "call" && slices.Contains([]string{"body", "status", "headers", "durationMs", "error", "skipped"}, part)
+			cacheField := nodes[j].Type == "cache" && slices.Contains([]string{"hit", "value", "error"}, part)
+			if nodes[j].Type == "response" || has && (control || !callField && !cacheField) {
 				return fail(i, field, "invalid reference "+ref)
 			}
 			return nil
@@ -383,6 +437,7 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 	if err := visit(response); err != nil {
 		return err
 	}
+	p.consumers = maps.Clone(consumers)
 	active := len(p.order)
 	// Still reject broken references and cycles in disconnected subgraphs.
 	for i := range nodes {
