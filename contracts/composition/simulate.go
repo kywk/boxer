@@ -114,8 +114,8 @@ func (p *plan) run(c Case) (Reply, map[string][]Endpoint, error) {
 		}
 		return reply, wait(ctx, time.Duration(min(reply.DelayMS, 10001))*time.Millisecond)
 	})
-	x := Executor{p, mock}
-	reply, err := x.Execute(context.Background(), Request{Endpoint: c.Request, Body: c.RequestBody})
+	x := Executor{p: p, caller: mock, mock: true, local: new(localCache)}
+	reply, err := x.Execute(WithCacheIdentity(context.Background(), c.Identity), Request{Endpoint: c.Request, Body: c.RequestBody})
 	return reply, calls, err
 }
 
