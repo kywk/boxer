@@ -11,23 +11,25 @@ PASS rejected method=POST
 PASS rejected jq=input
 PASS rejected maxAttempts=4
 PASS rejected backoffMs=-1
-PASS rejected multiple jq outputs before proxy
-PASS POST 201 {"status":200,"sku":"B7","total":105}
-PASS serial {"peak":1,"attempts":0,"orders":1,"gets":2}
-PASS POST 201 {"status":200,"sku":"B7","total":105}
-PASS POST 202 {"status":200,"sku":"B7","total":105}
-PASS {"peak":2,"attempts":0,"orders":3,"gets":6}
-PASS POST 202 {"status":200,"sku":"B7","total":105}
+PASS rejected before proxy depends on product via after
+PASS rejected unused GET cycle
+PASS BOXER_MAPPING upstream hits=0
+PASS POST 201 {"sku":"B7","total":105,"status":200}
+PASS serial maxCalls=3 unused GET skipped
+PASS POST 201 {"sku":"B7","total":105,"status":200}
+PASS POST 202 {"sku":"B7","total":105,"status":200}
+PASS parallel peak=2
+PASS POST 202 {"sku":"B7","total":105,"status":200}
 PASS recover maxCalls=4 POST=1 tax=1 price=2 202
 PASS limited maxCalls=3 POST=1 tax=1 price=1 BOXER_LIMIT_EXCEEDED
 PASS deadline maxCalls=4 POST=1 tax=1 price=1 BOXER_UPSTREAM
 PASS permanent maxCalls=4 POST=1 tax=1 price=1 BOXER_UPSTREAM
 PASS always maxCalls=5 POST=1 tax=1 price=3 BOXER_UPSTREAM
 PASS default maxCalls=4 POST=1 tax=1 price=1 BOXER_UPSTREAM
-PASS rejected wrong binding
-PASS rejected wrong binding
+PASS BOXER_INVALID_CONFIG upstream hits=0
+PASS BOXER_INVALID_CONFIG upstream hits=0
 PASS service bypass /other
 PASS service bypass /orders/TW
-PASS POST 202 {"status":200,"sku":"B7","total":105}
+PASS POST 202 {"sku":"B7","total":105,"status":200}
 PASS rejected service aggregate
 Kong stopped
