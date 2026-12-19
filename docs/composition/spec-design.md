@@ -2,6 +2,8 @@
 
 本規格涵蓋訪談 Q1–124。下列交付物與業務路徑是第一階段的驗收目標。整合基線可供試用，各目標支援範圍仍有差異。請分別核對[共同驗收](validation.md)與[交付追蹤](delivery.md)。[舊版交付紀錄](../delivery.md)僅適用於 D0–D6。
 
+後續工程依[穩定化規格](stabilization/spec-design.md)與[R0–R4 驗收](stabilization/validation.md)追蹤。原 B 批驗收編號維持不變。
+
 ## 整合基線可試用的功能
 
 先依[快速上手](quickstart.md)重現客戶概覽，再依用途核對實作邊界。

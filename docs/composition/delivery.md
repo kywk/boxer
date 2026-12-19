@@ -2,6 +2,8 @@
 
 [開工入口](spec-design.md) · [批次計畫](implementation-plan.md) · [工作卡](tasks.md) · [驗收與證據格式](validation.md)
 
+後續已重現兩項 Kong 產碼落差，詳見[穩定化交付紀錄](stabilization/delivery.md)。流程層錯誤處理與非路徑的 Call 本文輸入尚不可依賴靜態驗證放行。
+
 ## 2026-12-20　整合結果與放行條件
 
 **可在隔離環境試用 C001 雙模式流程。完整第一階段仍有缺口。** 從[快速入門](quickstart.md)開始。下表更新 B0 開工紀錄及後續各案例的基線狀態。未驗證的組合不列入支援矩陣。

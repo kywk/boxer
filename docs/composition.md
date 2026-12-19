@@ -4,6 +4,8 @@
 
 本頁整理產品決策與驗收目標。查閱[系統規格](composition/spec-design.md)、[批次計畫](composition/implementation-plan.md)、[共同驗收](composition/validation.md)及[交付追蹤](composition/delivery.md)可確認各階段範圍。[舊版交付紀錄](delivery.md)僅涵蓋 D0–D6。
 
+B7 後續工程請從[穩定化規格與開工入口](composition/stabilization/spec-design.md)開始。參見[目標能力決策提案](adr/0022-target-capabilities.md)與[R0–R4 進度](composition/stabilization/delivery.md)。
+
 主要使用者為後端開發與系統整合人員，平台人員負責安裝與治理。以 Datakit 操作方式及核心功能為參考，採用 Boxer 自有格式，首版不要求讀取 Datakit YAML。範圍限定為一次同步 HTTP 請求，不含排程與持久化工作流。
 
 - [共用定義與 Go 交付](adr/0012-portable-composition.md)

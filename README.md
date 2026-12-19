@@ -4,6 +4,8 @@
 
 **[快速上手](docs/composition/quickstart.md)** · [文件與決策索引](docs/composition.md) · [系統規格](docs/composition/spec-design.md) · [架構圖](docs/composition/architecture.md) · [批次計畫](docs/composition/implementation-plan.md) · [任務分工](docs/composition/tasks.md) · [交付進度](docs/composition/delivery.md)
 
+[重構後穩定化計畫與工作卡](docs/composition/stabilization/spec-design.md)涵蓋 R0–R4。Kong 產碼目前有[兩項已知限制](docs/composition/stabilization/delivery.md)，涉及流程錯誤處理及 Call 本文輸入。
+
 ## 先跑一次客戶概覽
 
 準備 Go 1.23 與模組相依套件，從專案根目錄執行。此案例不需 Kong、管理服務或真實上游。
