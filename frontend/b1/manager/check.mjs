@@ -60,9 +60,32 @@ const c = create('c')
 db.get(c.api).config = proxy.plugins[0].config
 db.set(origin+'routes/'+c.context.routeId,{...proxy,id:c.context.routeId})
 const C = await open(c)
-const doc = parse(composition(C))
+const proxySource = composition(C)
+const doc = parse(proxySource)
 const {services,path,method,...rest} = C.config
 assert.deepEqual(doc.spec,{endpoint:{path,method},...rest})
+const price = doc.spec.nodes.find(n=>n.id==='price')
+assert.equal(price.retry.maxAttempts,2)
+price.retry.maxAttempts = 3
+assert.throws(()=>changes(proxySource,stringify(doc)),/僅能回寫/)
+const sample = structuredClone(C)
+const call = sample.config.nodes.find(n=>n.id==='price')
+for (const retry of [false,[],{}, {maxAttempts:null},{maxAttempts:0},{maxAttempts:1.5},{maxAttempts:4},
+  ...[{backoffMs:-1},{backoffMs:10001},{backoffMs:0.5},{exponential:1},{jitter:'true'},{safe:0},{extra:null}]
+    .map(fields=>({maxAttempts:2,...fields}))]) {
+  call.retry = retry
+  assert.throws(()=>composition(sample),/無法核對/)
+}
+sample.config.nodes.find(n=>n.id==='sanitize').retry = null
+for (const retry of [{maxAttempts:1,backoffMs:0,safe:false},{maxAttempts:3,backoffMs:10000}]) {
+  call.retry = {...retry,jitter:null}
+  assert.deepEqual(parse(composition(sample)).spec.nodes.find(n=>n.id==='price').retry,retry)
+}
+call.method = 'POST'
+assert.throws(()=>composition(sample),/無法核對/)
+call.method = 'GET'
+sample.config.nodes.find(n=>n.id==='sanitize').retry = {maxAttempts:2}
+assert.throws(()=>composition(sample),/無法核對/)
 assert.equal(C.writable,false)
 await assert.rejects(save(c.api,C,nodes),/匯出/)
 assert.throws(()=>composition({...C,config:{...C.config,upstream:'unknown'}}))

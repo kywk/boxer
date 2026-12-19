@@ -83,8 +83,12 @@ export function canonical(value) {
 export function aggregate(config) {
   const compact = (record, nullable) => Object.fromEntries(Object.entries(record)
     .filter(([key,value]) => value !== null || !nullable.includes(key)))
-  return { ...compact(config, ['plan','plan_hash','method','upstream','timeoutMs','maxCalls','maxConcurrent']), nodes:config.nodes.map(node =>
-    compact(node, ['service','method','path','inputs','jq','outputMode','status','headers','after','timeoutMs'])) }
+  return { ...compact(config, ['plan','plan_hash','method','upstream','timeoutMs','maxCalls','maxConcurrent']), nodes:config.nodes.map(node => {
+    const n = compact(node, ['service','method','path','inputs','jq','outputMode','status','headers','after','timeoutMs','retry'])
+    if (n.retry && typeof n.retry === 'object' && !Array.isArray(n.retry))
+      n.retry = compact(n.retry, ['backoffMs','exponential','jitter','safe'])
+    return n
+  }) }
 }
 
 export async function save(api, baseline, nodes, signal, authorized = () => true) {

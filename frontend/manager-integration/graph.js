@@ -25,7 +25,7 @@ export function checkJq(program) {
 }
 
 const fields = {
-  call:['service','method','path','timeoutMs'], jq:['jq','outputMode'],
+  call:['service','method','path','timeoutMs','retry'], jq:['jq','outputMode'],
   response:['status','headers'], service_request:[],
 }
 
@@ -66,6 +66,16 @@ export function validateGraph(c, route) {
       const path = parameters(n.path)
       requireValid(bound(n.service) && n.method === 'GET' && path.size === keys.length && keys.every(k => path.has(k)))
       limit(n.timeoutMs,3000)
+      if (n.retry !== undefined) {
+        const r = n.retry
+        requireValid(record(r) && Object.hasOwn(r,'maxAttempts') && r.maxAttempts !== undefined)
+        limit(r.maxAttempts,3)
+        requireValid(r.backoffMs === undefined ||
+          (Number.isInteger(r.backoffMs) && r.backoffMs >= 0 && r.backoffMs <= 10000))
+        requireValid(Object.entries(r).every(([key,value]) =>
+          ['maxAttempts','backoffMs'].includes(key) ||
+          (['exponential','jitter','safe'].includes(key) && typeof value === 'boolean')))
+      }
     } else if (n.type === 'jq') {
       checkJq(n.jq)
       requireValid(['single','first','array'].includes(n.outputMode))
