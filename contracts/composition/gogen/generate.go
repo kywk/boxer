@@ -1,4 +1,4 @@
-// Package gogen emits a standalone Go server for the B2 aggregate subset.
+// Package gogen emits a standalone Go server for aggregate and proxy flows.
 package gogen
 
 import (
@@ -6,6 +6,7 @@ import (
 	"embed"
 	"fmt"
 	"go/format"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,26 +27,77 @@ var (
 )
 
 type operation struct {
-	Module, Route   string
-	Calls           []composition.Node
-	Services        map[string]string
-	Query, Response composition.Node
+	Name, Method, Route, Upstream string
+	Request                       composition.Node
+	Calls                         []composition.Node
+	Services                      map[string]string
+	Query, Response               composition.Node
 }
 
 // Write writes into an existing empty staging directory. The caller authorizes
 // service destinations before generation and publishes only on success.
 func Write(dir, module string, f *composition.Document[composition.Flow], e *composition.Document[composition.Environment]) error {
+	// Legacy callers may construct a single flow without YAML metadata.
+	if f != nil && f.Metadata.Name == "" {
+		copyFlow := *f
+		copyFlow.Metadata.Name = "operation"
+		f = &copyFlow
+	}
+	return WriteProject(dir, module, []*composition.Document[composition.Flow]{f}, e)
+}
+
+type project struct {
+	Module                 string
+	Operations             []operation
+	HasProxy, HasAggregate bool
+}
+
+// WriteProject validates all operations before writing the standalone module.
+// As with Write, the caller authorizes bindings and publishes the staging dir.
+func WriteProject(dir, module string, flows []*composition.Document[composition.Flow], e *composition.Document[composition.Environment]) error {
 	if !modulePath.MatchString(module) || strings.Contains(module, "..") || strings.Contains(module+"/", "./") {
 		return fmt.Errorf("invalid module path")
 	}
-	if f == nil || e == nil {
-		return fmt.Errorf("flow and environment required")
+	if len(flows) == 0 || e == nil {
+		return fmt.Errorf("flows and environment required")
 	}
-	op, err := plan(f.Spec, e.Spec)
-	if err != nil {
-		return err
+	proj := project{Module: module}
+	mux := http.NewServeMux()
+	names := map[string]string{"router": "NewRouter"}
+	origins := map[string]string{}
+	for i, f := range flows {
+		if f == nil {
+			return fmt.Errorf("flow %d is nil", i)
+		}
+		source := fmt.Sprintf("%s (%s, flow %d)", f.File, f.Metadata.Name, i)
+		op, err := plan(f.Spec, e.Spec)
+		if err != nil {
+			return fmt.Errorf("%s: %w", source, err)
+		}
+		op.Method = f.Spec.Endpoint.Method
+		pattern := op.Method + " " + op.Route
+		if err := register(mux, pattern); err != nil {
+			return fmt.Errorf("%s: route conflict: %w (sources %v)", source, err, origins)
+		}
+		origins[pattern] = source
+		for _, part := range words.FindAllString(f.Metadata.Name, -1) {
+			op.Name += strings.ToUpper(part[:1]) + part[1:]
+		}
+		if op.Name == "" {
+			return fmt.Errorf("%s: invalid operation name", source)
+		}
+		key := strings.ToLower(op.Name)
+		if prev, ok := names[key]; ok {
+			return fmt.Errorf("%s: handler name conflict with %s", source, prev)
+		}
+		names[key] = source
+		proj.Operations = append(proj.Operations, op)
+		if op.Upstream != "" {
+			proj.HasProxy = true
+		} else {
+			proj.HasAggregate = true
+		}
 	}
-	op.Module = module
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -70,22 +122,47 @@ func Write(dir, module string, f *composition.Document[composition.Flow], e *com
 	if err = os.MkdirAll(filepath.Join(dir, "cmd/server"), 0755); err != nil {
 		return err
 	}
-	for _, name := range []string{"go.mod", "go.sum", "handler.go", "cmd/server/main.go"} {
+	write := func(name, source string, value any) error {
 		var buf bytes.Buffer
-		if err := tmpl.ExecuteTemplate(&buf, filepath.Base(name)+".tmpl", op); err != nil {
+		if err := tmpl.ExecuteTemplate(&buf, source+".tmpl", value); err != nil {
 			return err
 		}
 		data := buf.Bytes()
 		if strings.HasSuffix(name, ".go") {
-			data, err = format.Source(data)
+			formatted, err := format.Source(data)
 			if err != nil {
 				return fmt.Errorf("format %s: %w", name, err)
 			}
+			data = formatted
 		}
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0644); err != nil {
 			return err
 		}
+		return nil
 	}
+	for _, name := range []string{"go.mod", "go.sum", "handler.go", "cmd/server/main.go"} {
+		if err := write(name, filepath.Base(name), proj); err != nil {
+			return err
+		}
+	}
+	for _, op := range proj.Operations {
+		if err := write("flow_"+strings.ToLower(op.Name)+"_handler.go", "operation.go", op); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var words = regexp.MustCompile("[A-Za-z0-9]+")
+
+// ServeMux reports ambiguous patterns (including renamed wildcards) by panic.
+func register(mux *http.ServeMux, pattern string) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("%v", v)
+		}
+	}()
+	mux.HandleFunc(pattern, func(http.ResponseWriter, *http.Request) {})
 	return nil
 }
 
@@ -110,6 +187,9 @@ func parameters(path string) (map[string]bool, error) {
 }
 
 func plan(f composition.Flow, e composition.Environment) (op operation, err error) {
+	if f.Mode == "proxy" {
+		return planProxy(f, e)
+	}
 	if f.Mode != "aggregate" || f.Endpoint.Method != "GET" {
 		return op, fmt.Errorf("B2 requires aggregate GET")
 	}
@@ -137,27 +217,22 @@ func plan(f composition.Flow, e composition.Environment) (op operation, err erro
 					return op, fmt.Errorf("%s: invalid path input %s", n.ID, k)
 				}
 			}
-			svc := e.Services[n.Service]
-			u, err := url.Parse(svc.URL)
-			if svc.Provider != "url" || err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(svc.URL, "?#") {
-				return op, fmt.Errorf("%s: missing URL binding", n.ID)
+			base, err := binding(e, n.Service)
+			if err != nil {
+				return op, err
 			}
-			op.Services[n.Service] = strings.TrimRight(svc.URL, "/")
+			op.Services[n.Service] = base
 			op.Calls = append(op.Calls, n)
 		case "jq":
 			if op.Query.ID != "" || n.OutputMode != "single" {
 				return op, fmt.Errorf("%s: expected one single-result jq", n.ID)
 			}
-			q, err := gojq.Parse(n.JQ)
-			if err != nil {
-				return op, fmt.Errorf("%s: invalid jq", n.ID)
-			}
-			if _, err = gojq.Compile(q); err != nil {
-				return op, fmt.Errorf("%s: cannot compile jq", n.ID)
+			if err := checkQuery(n); err != nil {
+				return op, err
 			}
 			op.Query = n
 		case "response":
-			if op.Response.ID != "" || n.Status < 200 || n.Status > 599 || n.Status == 204 || n.Status == 205 || n.Status == 304 || len(n.Inputs) != 1 || len(n.Headers) != 1 || n.Headers["Content-Type"] != "application/json" {
+			if op.Response.ID != "" || !jsonStatus(n.Status) || len(n.Inputs) != 1 || len(n.Headers) != 1 || n.Headers["Content-Type"] != "application/json" {
 				return op, fmt.Errorf("%s: expected one JSON response", n.ID)
 			}
 			op.Response = n
@@ -180,6 +255,95 @@ func plan(f composition.Flow, e composition.Environment) (op operation, err erro
 	}
 	if len(used) != 0 {
 		return op, fmt.Errorf("%s: only call bodies supported", op.Query.ID)
+	}
+	return op, nil
+}
+
+func binding(e composition.Environment, name string) (string, error) {
+	svc := e.Services[name]
+	u, err := url.Parse(svc.URL)
+	if svc.Provider != "url" || err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(svc.URL, "?#") {
+		return "", fmt.Errorf("%s: missing URL binding", name)
+	}
+	return strings.TrimRight(svc.URL, "/"), nil
+}
+
+func checkQuery(n composition.Node) error {
+	q, err := gojq.Parse(n.JQ)
+	if err != nil {
+		return fmt.Errorf("%s: invalid jq", n.ID)
+	}
+	if _, err = gojq.Compile(q); err != nil {
+		return fmt.Errorf("%s: cannot compile jq", n.ID)
+	}
+	return nil
+}
+
+func jsonStatus(status int) bool {
+	return status >= 200 && status <= 599 && status != 204 && status != 205 && status != 304
+}
+
+func planProxy(f composition.Flow, e composition.Environment) (op operation, err error) {
+	op.Route = f.Endpoint.Path
+	if _, err := parameters(op.Route); err != nil {
+		return op, err
+	}
+	switch f.Endpoint.Method {
+	case "GET", "POST", "PUT", "PATCH", "DELETE":
+	default:
+		return op, fmt.Errorf("unsupported proxy method")
+	}
+	base, err := binding(e, f.Upstream)
+	if err != nil || f.Upstream == "" {
+		return op, fmt.Errorf("missing URL binding for upstream %q", f.Upstream)
+	}
+	op.Upstream = f.Upstream
+	op.Services = map[string]string{f.Upstream: base}
+	ids := map[string]bool{}
+	var send composition.Node
+	for _, n := range f.Nodes {
+		if n.ID == "" || ids[n.ID] || len(n.After) > 0 || n.RequiredEffect || len(n.Inputs) != 1 {
+			return op, fmt.Errorf("%s: invalid proxy node or inputs", n.ID)
+		}
+		ids[n.ID] = true
+		switch n.Type {
+		case "jq":
+			if n.OutputMode != "single" {
+				return op, fmt.Errorf("%s: expected single jq", n.ID)
+			}
+			if err := checkQuery(n); err != nil {
+				return op, err
+			}
+			for _, ref := range n.Inputs {
+				switch {
+				case ref == "request.body" && op.Request.ID == "":
+					op.Request = n
+				case ref == "service_response.body" && op.Query.ID == "":
+					op.Query = n
+				default:
+					return op, fmt.Errorf("%s: unexpected proxy input %q", n.ID, ref)
+				}
+			}
+		case "service_request":
+			if send.ID != "" || n.Inputs["body"] == "" {
+				return op, fmt.Errorf("%s: expected one service_request body", n.ID)
+			}
+			send = n
+		case "response":
+			validHeaders := len(n.Headers) == 0 || (len(n.Headers) == 1 && n.Headers["Content-Type"] == "application/json")
+			if op.Response.ID != "" || n.Inputs["body"] == "" || (n.Status != 0 && !jsonStatus(n.Status)) || !validHeaders {
+				return op, fmt.Errorf("%s: invalid proxy response", n.ID)
+			}
+			op.Response = n
+		default:
+			return op, fmt.Errorf("%s: unsupported proxy node", n.ID)
+		}
+	}
+	if send.Inputs["body"] != op.Request.ID {
+		return op, fmt.Errorf("expected service_request to reference request jq")
+	}
+	if op.Query.ID == "" || op.Response.Inputs["body"] != op.Query.ID {
+		return op, fmt.Errorf("expected response to reference service_response jq")
 	}
 	return op, nil
 }
