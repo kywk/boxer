@@ -1,16 +1,34 @@
 # Boxer API 組合編輯器
 
-新版以同一份 YAML 設計流程，目標為標準 Kong 外掛與可獨立建置的 Go 服務。目前交付 B0 開工文件，尚未完成新版產品驗收。
+用同一份 Boxer YAML 描述 API 如何呼叫服務、用 jq 整理資料並回應。可先在本機用 Mock 測試，再依目標產生 Go 專案或 Kong 設定。目前為整合試用基線，跨目標一致性與實機相容性仍待驗收。
 
-[系統規格](docs/composition/spec-design.md) · [架構圖](docs/composition/architecture.md) · [批次計畫](docs/composition/implementation-plan.md) · [任務分工](docs/composition/tasks.md) · [交付進度](docs/composition/delivery.md)
+**[快速上手](docs/composition/quickstart.md)** · [文件與決策索引](docs/composition.md) · [系統規格](docs/composition/spec-design.md) · [架構圖](docs/composition/architecture.md) · [批次計畫](docs/composition/implementation-plan.md) · [任務分工](docs/composition/tasks.md) · [交付進度](docs/composition/delivery.md)
 
-## 目前可試用的受管版本（D0–D6）
+## 先跑一次客戶概覽
+
+準備 Go 1.23 與模組相依套件，從專案根目錄執行。此案例不需 Kong、管理服務或真實上游。
+
+```sh
+(
+  cd contracts || exit 1
+  d=../docs/composition/examples
+  go run ./cmd/boxer test "$d/composition.yaml" --env "$d/environment.yaml" --suite "$d/tests.yaml"
+)
+```
+
+看到 `1 mock cases passed` 後，依用途選擇下一步。
+
+- [獨立 CLI](docs/composition/quickstart.md#獨立-cli) 可驗證兩個目標、模擬案例、產生設定或建置 Go 服務。
+- [共用 Editor](docs/composition/quickstart.md#共用-editor) 使用 `frontend/b1`。先建置 WASM，再開啟畫布與離線測試。
+- [Kong 雙外掛](docs/composition/quickstart.md#kong-雙外掛) 中，`boxer` 執行組合流程，`boxer-jq` 可獨立轉換 HTTP 本文。
+
+## 舊版受管模式（D0–D6）
 
 平台管理員在 Kong 節點安裝一次共用 Lua 外掛。工作區開發人員在獨立的 Boxer 編輯器選取端點、組裝已核准的 API 並模擬回應。發布人員確認差異後將計畫綁到指定 Route。線上流量由 Kong 執行，管理服務離線時仍可使用已生效的版本。
 
 **目前適用隔離試用。** [交付紀錄與未驗收項目](docs/delivery.md) · [部署與設定](docs/deployment.md) · [復原手冊](lab/RECOVERY.md)
 
-## 在本機試用
+### 在本機試用舊版受管模式
 
 先備妥[測試環境](docs/deployment.md)，於根目錄執行下列指令。
 
@@ -21,7 +39,7 @@ BOXER_LAB_PORT=19471 BOXER_LAB_WEB="$PWD/frontend/dist" python3 -B lab/managed.p
 
 看到 Managed lab ready 後開啟 [Boxer](http://127.0.0.1:19471/)，選 Overview，輸入 C001 執行模擬。回到終端按 Enter 可結束並清除實驗資料。
 
-## 受管模式
+### 受管模式文件
 
 - [系統規格](docs/spec-design.md) · [架構流程圖](docs/architecture.md) · [分工與進度](docs/implementation-plan.md) · [驗收案例](docs/validation.md)
 - [編輯器](docs/editor-spec.md) · [管理服務](docs/control-plane-spec.md) · [登入與角色](server/auth.md) · [測試案例](server/testing.md)

@@ -1,6 +1,8 @@
 # Boxer 雙模式 API 組合設計
 
-本頁是新版決策索引。開工請讀[系統規格](composition/spec-design.md)、[批次計畫](composition/implementation-plan.md)及[交付追蹤](composition/delivery.md)。現行程式與隔離試用結果見[舊版交付紀錄](delivery.md)。舊版規格的 Q1–28 屬於先前一輪設計。
+第一次使用請從[快速上手](composition/quickstart.md)開始。可依需求跳到[獨立 CLI](composition/quickstart.md#獨立-cli)、[共用 Editor 與 WASM](composition/quickstart.md#共用-editor)或[Kong 雙外掛](composition/quickstart.md#kong-雙外掛)。
+
+本頁整理產品決策與驗收目標。查閱[系統規格](composition/spec-design.md)、[批次計畫](composition/implementation-plan.md)、[共同驗收](composition/validation.md)及[交付追蹤](composition/delivery.md)可確認各階段範圍。[舊版交付紀錄](delivery.md)僅涵蓋 D0–D6。
 
 主要使用者為後端開發與系統整合人員，平台人員負責安裝與治理。以 Datakit 操作方式及核心功能為參考，採用 Boxer 自有格式，首版不要求讀取 Datakit YAML。範圍限定為一次同步 HTTP 請求，不含排程與持久化工作流。
 

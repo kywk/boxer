@@ -1,8 +1,19 @@
 # Boxer 雙模式系統規格
 
-**B0 開工基線 · 2026-12-20**　涵蓋新版訪談 Q1–124。B0 是規格交付。B1–B7 是同一產品第一階段的分批交付，不代表已完成實作。[現有交付紀錄](../delivery.md)只適用於舊版 D0–D6。
+本規格涵蓋訪談 Q1–124。下列交付物與業務路徑是第一階段的驗收目標。整合基線可供試用，各目標支援範圍仍有差異。請分別核對[共同驗收](validation.md)與[交付追蹤](delivery.md)。[舊版交付紀錄](../delivery.md)僅適用於 D0–D6。
 
-## 開工入口
+## 整合基線可試用的功能
+
+先依[快速上手](quickstart.md)重現客戶概覽，再依用途核對實作邊界。
+
+| 入口 | 可操作範圍 | 限制 |
+|---|---|---|
+| [獨立 CLI](../../contracts/cmd/boxer/) | 驗證、Mock 模擬與測試、產生 Go 專案或 Kong 設定、建置及啟動 Go 服務 | [共用執行器](../../contracts/composition/README.md)可模擬的節點較多。兩個產生器各自檢查能力，靜態驗證不查外部服務 |
+| [共用 Editor](../../frontend/b1/) | 獨立畫布、YAML、離線 WASM 測試及 [Manager 宿主](../../frontend/manager-integration/README.md) | 本機草稿與實例回寫分開。Manager 僅開放特定圖與欄位，Live／Hybrid 測試未開放 |
+| [boxer](../../kong/plugins/boxer/README.md) | Route 聚合、Route 或 Service 代理加工 | 需核准服務來源與原生執行環境，Kong 產生器僅輸出支援的圖設定 |
+| [boxer-jq](../../kong/plugins/boxer-jq/README.md) | 可獨立轉換 HTTP 請求或回應本文 | [本文委派](../jq-delegation.md)另行驗證，不接手圖內 jq 節點 |
+
+## 規格與工作入口
 
 | 要完成的工作 | 先讀 | 交付依據 |
 |---|---|---|
