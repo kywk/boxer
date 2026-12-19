@@ -1,0 +1,24 @@
+package main
+
+import (
+ "flag"
+ "fmt"
+ "log"
+ "net"
+ "net/http"
+ "time"
+
+ api {{printf "%q" .Module}}
+)
+
+func main(){
+ addr:=flag.String("addr","127.0.0.1:8080","HTTP listen address")
+ flag.Parse()
+ handler,err:=api.NewRouter(api.Config{})
+ if err!=nil{log.Fatal(err)}
+ listener,err:=net.Listen("tcp",*addr)
+ if err!=nil{log.Fatal(err)}
+ fmt.Println(listener.Addr())
+ server:=http.Server{Handler:handler,ReadHeaderTimeout:5*time.Second}
+ log.Fatal(server.Serve(listener))
+}

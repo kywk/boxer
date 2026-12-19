@@ -1,0 +1,107 @@
+package api
+
+import (
+ "bytes"
+ "context"
+ "encoding/json"
+ "errors"
+ "io"
+ "net/http"
+ "net/url"
+ "strings"
+ "time"
+
+ "github.com/itchyny/gojq"
+)
+
+type Config struct {
+ Transport http.RoundTripper
+ Services map[string]string
+}
+
+func NewRouter(cfg Config)(http.Handler,error){
+ query,err:=gojq.Parse({{printf "%q" .Query.JQ}})
+ if err!=nil{return nil,err}
+ code,err:=gojq.Compile(query)
+ if err!=nil{return nil,err}
+ services:=map[string]string{
+ {{range $name,$base:=.Services}}{{printf "%q" $name}}:{{printf "%q" $base}},
+ {{end}}}
+ for name:=range services{
+ if base,ok:=cfg.Services[name];ok{services[name]=strings.TrimRight(base,"/")}
+ }
+ client:=&http.Client{
+ Transport:cfg.Transport,
+ Timeout:3*time.Second,
+ CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse},
+ }
+ mux:=http.NewServeMux()
+ mux.HandleFunc({{printf "%q" .Route}},func(w http.ResponseWriter,r *http.Request){
+ if r.Method!=http.MethodGet{
+ w.Header().Set("Allow","GET")
+ http.Error(w,"method not allowed",405)
+ return
+ }
+ ctx,cancel:=context.WithTimeout(r.Context(),10*time.Second)
+ defer cancel()
+ {{range $part:=parts .Route}}{{with param $part}}
+ switch r.PathValue({{printf "%q" .}}){
+ case "",".","..":http.Error(w,"invalid path",400);return
+ }
+ {{end}}{{end}}
+ results:=make(chan result,{{len .Calls}})
+ {{range .Calls}}
+ go fetch(ctx,client,results,{{printf "%q" .ID}},services[{{printf "%q" .Service}}]
+ {{- $inputs:=.Inputs}}{{range $part:=parts .Path}}{{with param $part}} + "/" + url.PathEscape(r.PathValue({{printf "%q" (key (index $inputs .))}})){{else}} + {{printf "%q" (printf "/%s" $part)}}{{end}}{{end}})
+ {{end}}
+ bodies:=make(map[string]any)
+ for range {{len .Calls}} {
+ res:=<-results
+ if res.err!=nil{http.Error(w,"upstream failed",502);return}
+ bodies[res.name]=res.body
+ }
+ // jq node {{printf "%q" .Query.ID}}
+ iter:=code.RunWithContext(ctx,map[string]any{
+ {{range $name,$ref:=.Query.Inputs}}{{printf "%q" $name}}:bodies[{{printf "%q" (call $ref)}}],
+ {{end}}})
+ value,ok:=iter.Next()
+ if _,failed:=value.(error);!ok||failed{http.Error(w,"jq failed",500);return}
+ if _,more:=iter.Next();more || ctx.Err()!=nil{http.Error(w,"expected one jq result",500);return}
+
+ // response node {{printf "%q" .Response.ID}}
+ data,err:=json.Marshal(value)
+ if err!=nil || ctx.Err()!=nil{http.Error(w,"response failed",500);return}
+ w.Header().Set("Content-Type","application/json")
+ w.WriteHeader({{.Response.Status}})
+ w.Write(data)
+ })
+ return mux,nil
+}
+
+type result struct {
+ name string
+ body any
+ err error
+}
+
+func fetch(ctx context.Context,client *http.Client,out chan<- result,name,target string){
+ body,err:=getJSON(ctx,client,target)
+ out<-result{name,body,err}
+}
+
+func getJSON(ctx context.Context,client *http.Client,target string)(any,error){
+ req,err:=http.NewRequestWithContext(ctx,http.MethodGet,target,nil)
+ if err!=nil{return nil,err}
+ resp,err:=client.Do(req)
+ if err!=nil{return nil,err}
+ defer resp.Body.Close()
+ if resp.StatusCode<200 || resp.StatusCode>=300{return nil,errors.New("upstream status")}
+ const limit=2<<20
+ data,err:=io.ReadAll(io.LimitReader(resp.Body,limit+1))
+ if err!=nil || len(data)>limit || !json.Valid(data){return nil,errors.New("invalid upstream JSON")}
+ dec:=json.NewDecoder(bytes.NewReader(data))
+ dec.UseNumber()
+ var body any
+ err=dec.Decode(&body)
+ return body,err
+}
