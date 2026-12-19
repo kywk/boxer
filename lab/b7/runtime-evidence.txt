@@ -1,0 +1,10 @@
+run {"caseId": "B7-02", "inputs": {"cache-flow.yaml": "39b51da9849ed5db56167a65e33fb51142312ee822993fd80cab2b97e2156451", "composition.yaml": "375cec6b98edcd3a5bb1b1779ed465cbabbc5b05079ba37a62c41f324da516ec", "environment.yaml": "71f419b9b2910851f2f40a41214b8d8adcee30ce78b1efb3246064f76c395d32", "tests.yaml": "14571bb7fdb108d39c320fd75f7dc12244fb23cf3ea91d990d78eae7bfa26273"}, "revision": "5f65fde26ec4f3232fc36aef5f0f2b59fb078a8d", "runId": "b7-tncssxcp", "target": "composition.Executor / local RESP2 TCP fixture and mock Caller", "timestamp": "2026-12-20T04:22:34.911351+08:00"}
++ go run -buildvcs=false /Users/kywk/workspace/worktrees/boxer/perf/lab/b7/cache_probe.go /Users/kywk/workspace/worktrees/boxer/perf/lab/b7/dist/b7-tncssxcp
+{"body":{"activePolicies":["P001"],"id":"C001","name":"Alice"},"disconnect":false,"elapsed_ms":0.5875830000000001,"expected_mock_calls":{},"mock_calls":{},"passed":true,"phase":"cache-hit","redis_address":"127.0.0.1:55248","redis_gets":1,"status":200}
+{"body":{"activePolicies":["P001"],"id":"C001","name":"Alice"},"disconnect":true,"elapsed_ms":54.607042,"expected_mock_calls":{"customer":1,"policies":1},"mock_calls":{"customer":1,"policies":1},"passed":true,"phase":"cache-disconnected","redis_address":"127.0.0.1:55248","redis_gets":1,"status":200}
+{"body":{"activePolicies":["P001"],"id":"C001","name":"Alice"},"disconnect":false,"elapsed_ms":0.585125,"expected_mock_calls":{},"mock_calls":{},"passed":true,"phase":"cache-recovered","redis_address":"127.0.0.1:55248","redis_gets":1,"status":200}
++ go test -v -count=1 -timeout=15s -run '^TestFallbackBudget$' ./composition
+=== RUN   TestFallbackBudget
+--- PASS: TestFallbackBudget (0.00s)
+PASS
+ok  	github.com/boxer/contracts/composition	0.331s
