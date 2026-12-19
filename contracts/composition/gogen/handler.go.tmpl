@@ -2,23 +2,61 @@ package api
 
 import (
  "bytes"
- "context"
+ {{if or .HasAggregate .HasProxy}}"context"{{end}}
  "encoding/json"
  "errors"
  "io"
  "net/http"
+ "net/url"
+ "strings"
  {{if .HasProxy}}
  "net/http/httputil"
- "net/url"
+
  "strconv"
  {{end}}
 
- "github.com/itchyny/gojq"
+ {{if or .HasAggregate .HasProxy}}"github.com/itchyny/gojq"{{end}}
 )
 
+const bodyLimit=2<<20
+
+func filterQuery(u *url.URL)error{
+ values,err:=url.ParseQuery(u.RawQuery)
+ if err!=nil{return err}
+ for key:=range values{
+ name:=strings.ToLower(strings.NewReplacer("-","","_","").Replace(key))
+ for _,sensitive:=range []string{"authorization","token","apikey","password","secret","cookie","signature","credential","session"}{
+ if strings.Contains(name,sensitive){values.Del(key);u.RawQuery=values.Encode();break}
+ }
+ }
+ return nil
+}
+
+func safePath(path string)bool{
+ if !strings.HasPrefix(path,"/")||strings.ContainsAny(path,"?#"){return false}
+ for _,part:=range strings.Split(path,"/"){
+ value,err:=url.PathUnescape(part)
+ if err!=nil||value=="."||value==".."||strings.ContainsAny(value,"/\\%"){return false}
+ }
+ return true
+}
+
+// Services contains deployment-approved replacements for generated bindings.
 type Config struct {
  Transport http.RoundTripper
  Services map[string]string
+}
+
+func configure(cfg Config,services map[string]string)error{
+ for name,base:=range services{
+ if override,ok:=cfg.Services[name];ok{base=override}
+ u,err:=url.Parse(base)
+ if err!=nil||u.Hostname()==""||u.User!=nil||(u.Scheme!="https"&&u.Scheme!="http")||strings.ContainsAny(base,"?#")||!safePath("/"+u.EscapedPath()){
+ return errors.New("invalid service URL")
+ }
+ services[name]=strings.TrimRight(base,"/")
+ }
+ return nil
 }
 
 func NewRouter(cfg Config)(http.Handler,error){
@@ -29,6 +67,7 @@ func NewRouter(cfg Config)(http.Handler,error){
  return mux,nil
 }
 
+{{if or .HasAggregate .HasProxy}}
 func compile(expr string)(*gojq.Code,error){
  query,err:=gojq.Parse(expr)
  if err!=nil{return nil,err}
@@ -41,10 +80,11 @@ func run(ctx context.Context,code *gojq.Code,input map[string]any)([]byte,error)
  if _,failed:=value.(error);!ok||failed{return nil,errors.New("jq failed")}
  if _,more:=iter.Next();more||ctx.Err()!=nil{return nil,errors.New("expected one jq result")}
  data,err:=json.Marshal(value)
- if err!=nil||ctx.Err()!=nil{return nil,errors.New("invalid result")}
+ if err!=nil||len(data)>bodyLimit||ctx.Err()!=nil{return nil,errors.New("invalid result")}
  return data,nil
 }
 
+{{end}}
 {{if .HasAggregate}}
 type result struct {
  name string
@@ -105,11 +145,22 @@ func newProxy(transport http.RoundTripper,base string,code *gojq.Code,key string
  Transport:transport,
  Rewrite:func(req *httputil.ProxyRequest){
  req.SetURL(target)
+ req.Out.Header=make(http.Header)
+ req.Out.Trailer=nil
+ req.Out.Header.Set("Content-Type","application/json")
  req.Out.Header.Set("Accept-Encoding","identity")
  },
  ModifyResponse:func(resp *http.Response)error{
+ resp.Header=make(http.Header)
  if resp.StatusCode==101{return errors.New("upgrade unsupported")}
- if resp.StatusCode==204||resp.StatusCode==205||resp.StatusCode==304{return nil}
+ if resp.StatusCode==204||resp.StatusCode==205||resp.StatusCode==304{
+ resp.Body.Close()
+ resp.Body=http.NoBody
+ resp.ContentLength=0
+ resp.Trailer=nil
+ if status==0{return nil}
+ resp.Body=io.NopCloser(bytes.NewReader([]byte("null")))
+ }
  data,err:=transform(r.Context(),code,key,resp.Body)
  if err!=nil{return err}
  resp.Body.Close()

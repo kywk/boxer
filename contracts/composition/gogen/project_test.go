@@ -77,7 +77,7 @@ func TestProjectRejects(t *testing.T) {
 		"name":     func(f *composition.Flow) { f.Endpoint.Method = "PATCH" },
 		"binding":  func(f *composition.Flow) { f.Upstream = "unknown" },
 		"request":  func(f *composition.Flow) { f.Nodes[1].Inputs["body"] = "format" },
-		"response": func(f *composition.Flow) { f.Nodes[3].Inputs["body"] = "clean" },
+		"response": func(f *composition.Flow) { f.Nodes[3].Inputs["body"] = "missing" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, b := proxyFlow(), proxyFlow()

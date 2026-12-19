@@ -27,6 +27,7 @@ var (
 )
 
 type operation struct {
+	Module, Flow                  string
 	Name, Method, Route, Upstream string
 	Request                       composition.Node
 	Calls                         []composition.Node
@@ -47,9 +48,9 @@ func Write(dir, module string, f *composition.Document[composition.Flow], e *com
 }
 
 type project struct {
-	Module                 string
-	Operations             []operation
-	HasProxy, HasAggregate bool
+	Module                             string
+	Operations                         []operation
+	HasProxy, HasAggregate, HasRuntime bool
 }
 
 // WriteProject validates all operations before writing the standalone module.
@@ -70,7 +71,8 @@ func WriteProject(dir, module string, flows []*composition.Document[composition.
 			return fmt.Errorf("flow %d is nil", i)
 		}
 		source := fmt.Sprintf("%s (%s, flow %d)", f.File, f.Metadata.Name, i)
-		op, err := plan(f.Spec, e.Spec)
+		op, err := validatedPlan(f, e)
+		op.Module = module
 		if err != nil {
 			return fmt.Errorf("%s: %w", source, err)
 		}
@@ -92,7 +94,9 @@ func WriteProject(dir, module string, flows []*composition.Document[composition.
 		}
 		names[key] = source
 		proj.Operations = append(proj.Operations, op)
-		if op.Upstream != "" {
+		if op.Flow != "" {
+			proj.HasRuntime = true
+		} else if op.Upstream != "" {
 			proj.HasProxy = true
 		} else {
 			proj.HasAggregate = true
@@ -145,8 +149,20 @@ func WriteProject(dir, module string, flows []*composition.Document[composition.
 			return err
 		}
 	}
+	if proj.HasRuntime {
+		if err := writeRuntime(dir); err != nil {
+			return err
+		}
+		if err := write("runtime.go", "runtime.go", proj); err != nil {
+			return err
+		}
+	}
 	for _, op := range proj.Operations {
-		if err := write("flow_"+strings.ToLower(op.Name)+"_handler.go", "operation.go", op); err != nil {
+		source := "operation.go"
+		if op.Flow != "" {
+			source = "flow.go"
+		}
+		if err := write("flow_"+strings.ToLower(op.Name)+"_handler.go", source, op); err != nil {
 			return err
 		}
 	}
@@ -264,6 +280,12 @@ func binding(e composition.Environment, name string) (string, error) {
 	u, err := url.Parse(svc.URL)
 	if svc.Provider != "url" || err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(svc.URL, "?#") {
 		return "", fmt.Errorf("%s: missing URL binding", name)
+	}
+	for _, part := range strings.Split(u.EscapedPath(), "/") {
+		value, err := url.PathUnescape(part)
+		if err != nil || value == "." || value == ".." || strings.ContainsAny(value, "/\\%") {
+			return "", fmt.Errorf("%s: unsafe URL binding", name)
+		}
 	}
 	return strings.TrimRight(svc.URL, "/"), nil
 }

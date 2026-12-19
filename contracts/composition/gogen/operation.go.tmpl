@@ -3,7 +3,8 @@ package api
 import (
  "context"
  "net/http"
- "strings"
+ {{if and .Upstream (not .Request.ID)}}"bytes"
+ "io"{{end}}
  "time"
  {{if not .Upstream}}"net/url"{{end}}
 )
@@ -27,9 +28,7 @@ func register{{.Name}}(mux *http.ServeMux,cfg Config)error{
  services:=map[string]string{
  {{range $name,$base:=.Services}}{{printf "%q" $name}}:{{printf "%q" $base}},
  {{end}}}
- for name:=range services{
- if base,ok:=cfg.Services[name];ok{services[name]=strings.TrimRight(base,"/")}
- }
+ if err:=configure(cfg,services);err!=nil{return err}
  {{if .Upstream}}
  proxy,err:=newProxy(cfg.Transport,services[{{printf "%q" .Upstream}}],code,{{range $key,$ref:=.Query.Inputs}}{{printf "%q" $key}}{{end}},{{.Response.Status}})
  if err!=nil{return err}
@@ -46,6 +45,7 @@ func register{{.Name}}(mux *http.ServeMux,cfg Config)error{
  http.Error(w,"method not allowed",405)
  return
  }
+ if !safePath(r.URL.EscapedPath()){http.Error(w,"invalid path",400);return}
  ctx,cancel:=context.WithTimeout(r.Context(),10*time.Second)
  defer cancel()
  {{range $part:=parts .Route}}{{with param $part}}
@@ -62,8 +62,23 @@ func register{{.Name}}(mux *http.ServeMux,cfg Config)error{
  r.TransferEncoding=nil
  r.GetBody=nil
  r.Trailer=nil
+ {{else}}
+ if r.Body!=nil{
+ data,err:=io.ReadAll(io.LimitReader(r.Body,bodyLimit+1))
+ if err!=nil||len(data)>bodyLimit{http.Error(w,"invalid request body",400);return}
+ r=r.Clone(ctx)
+ r.Body=io.NopCloser(bytes.NewReader(data))
+ r.ContentLength=int64(len(data))
+ r.TransferEncoding=nil
+ r.GetBody=nil
+ r.Trailer=nil
+ }
  {{end}}
- proxy.ServeHTTP(w,r.WithContext(ctx))
+ r=r.Clone(ctx)
+ if filterQuery(r.URL)!=nil{http.Error(w,"invalid query",400);return}
+ attempt,stop:=context.WithTimeout(ctx,3*time.Second)
+ defer stop()
+ proxy.ServeHTTP(w,r.WithContext(attempt))
  {{else}}
  results:=make(chan result,{{len .Calls}})
  {{range .Calls}}
