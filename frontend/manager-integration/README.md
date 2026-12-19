@@ -13,9 +13,10 @@ sh install.sh /usr/local/kong/gui /tmp/new-gui ../b1/dist
 
 從 `/[workspace/]plugins/boxer/<UUID>` 詳情或其 `/update` 頁右下角開啟。以已儲存的實例與 Route 為準，未送出的 Manager 表單不會帶入。儲存後請重新載入原表單，避免送出過期資料。
 
-- 入口與開啟時各讀一次。舊 plan 驗證 SHA-256 與 planVersion 1，保持唯讀。aggregate 依 [B2](../../lab/b2/gateway/kong.yaml) 核對 Route、服務與四節點，還原 Composition 並核對 YAML 往返。無法完整對應時只顯示與匯出 JSON。
-- 編輯器中的儲存只更新頁面記憶體。返回後在同頁、同版本重開可接續，重新整理或離開頁面前請匯出。選「預覽差異」再按儲存並確認才送出。只有 compose.jq 和 result.status 可送審，其餘變更請匯出。服務、路由、版面與註解不隨編輯更新。
-- **目前 B2 Lua 僅接受固定圖**，即使有條件寫入介面，改圖也可能被 Schema 拒絕。一般 DB-less 或缺少安全回寫能力的環境走匯出流程。禁止以 /config 取代整份設定。
+- 入口與開啟時各讀一次。舊 plan 驗證 SHA-256 與 planVersion 1，保持唯讀。Route 綁定的 aggregate 與 proxy 依 [Kong 圖契約](../../kong/plugins/boxer/graph.lua) 和 [路徑產生規則](../../contracts/composition/konggen/write.go) 核對。支援 call、jq、service_request、response、after 與執行上限。保留節點順序與省略欄位，以原服務表核對 Composition YAML 往返。服務網址不寫入 Composition，部署時需另備 Environment。
+- 無法無損還原的圖僅顯示與匯出原設定 JSON。綁定不符或無權讀取時停止。Service 層級的外掛不在此入口範圍內。proxy 的上游 Service 不在現有條件寫入契約內，只提供草稿、預覽與匯出，不保證線上 Service 與設定相符。
+- 草稿保存在頁面記憶體，同頁同版本重開可接續。匯出保留當前草稿文字，包括未通過驗證的修改。選「預覽差異」後，aggregate 僅允許修改既有 jq 節點的 jq 與 response 節點的 status。宿主會再次比對並要求確認。其他圖或綁定變更只能匯出，版面與註解不回寫。jq 語法與執行政策仍須由伺服器驗證。
+- DB-less 或缺少安全寫入能力時僅匯出。禁止以 /config 取代整份設定。
 
 ## Manager API 契約
 
@@ -25,7 +26,7 @@ sh install.sh /usr/local/kong/gui /tmp/new-gui ../b1/dist
 
 宿主比對完整 plugin、Route 與 ETag，僅對同一實例 PATCH config，成功後重新 GET 核對設定、其他欄位及 Route。拒絕或結果不明時停止送出，請匯出後返回重讀。
 
-`cd ../b1 && node --experimental-strip-types manager/check.mjs` 以實際 B2 設定及模擬 API 測 A 儲存重讀、B 取消、衝突與匯出。尚未在真實授權環境驗收寫入。
+`cd ../b1 && node --experimental-strip-types manager/check.mjs` 以 B2、B3 產物與模擬 API 測動態圖、proxy 往返、A 儲存重讀、B 隔離、越權攔截與衝突。尚未在真實授權環境驗收寫入。
 
 ## 前一階段唯讀驗證紀錄
 

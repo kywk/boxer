@@ -8,7 +8,7 @@ function receive(event) {
   window.removeEventListener('message', receive)
   document.querySelector('#info').textContent = [
     data.workspace, 'Route ' + data.routeId, '實例 ' + instanceId, '版本 ' + data.version,
-    data.route ? 'aggregate 設定唯讀預覽' : '缺少 YAML 來源，僅供檢視。無法儲存或部署。'
+    data.route ? data.config.mode + ' 設定唯讀預覽' : '缺少 YAML 來源，僅供檢視。無法儲存或部署。'
   ].join(' · ')
   document.querySelector('pre').textContent = data.config.plan ?? JSON.stringify(data.config,null,2)
   const back = document.querySelector('button')

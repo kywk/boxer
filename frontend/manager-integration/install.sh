@@ -17,7 +17,7 @@ cp -R "$gui/." "$out/"
 # Unique path avoids the Manager 90-day JS cache.
 folder=boxer-manager-$(date +%s)-$$
 mkdir "$out/$folder"
-cp "$here/host.js" "$here/protocol.js" "$out/$folder/"
+cp "$here/host.js" "$here/protocol.js" "$here/graph.js" "$out/$folder/"
 cp -R "$editor" "$out/$folder/editor"
 sed "s|</body>|<script type=\"module\" src=\"/__km_base__/$folder/host.js\"></script></body>|" "$gui/index.html" > "$out/index.html"
 echo "$folder"
