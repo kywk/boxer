@@ -1,0 +1,202 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"{{.Module}}/internal/composition"
+	"{{.Module}}/internal/typed"
+)
+
+func registerFlow(mux *http.ServeMux, cfg Config, spec composition.Flow, services map[string]string) error {
+	if err := configure(cfg, services); err != nil {
+		return err
+	}
+	env := composition.Environment{Services: map[string]composition.Service{}}
+	for name, base := range services {
+		env.Services[name] = composition.Service{Provider: "url", URL: base}
+	}
+	flow := &composition.Document[composition.Flow]{Spec: spec, Source: typed.Source(spec)}
+	bindings := &composition.Document[composition.Environment]{Spec: env, Source: typed.Source(env)}
+	allow := func(name, dest string) bool { return dest != "" && services[name] == dest }
+	transport := cfg.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	send := func(ctx context.Context, c composition.CallRequest) (composition.Reply, error) {
+		var reply composition.Reply
+		if !allow(c.Service, c.BaseURL) || !safePath(c.Path) {
+			return reply, errors.New("invalid destination")
+		}
+		target := c.BaseURL + c.Path
+		if c.Proxy {
+			if query, _ := ctx.Value(queryKey{}).(string); query != "" {
+				target += "?" + query
+			}
+		}
+		var body io.Reader
+		if c.Body != nil {
+			data, err := json.Marshal(c.Body)
+			if err != nil || len(data) > bodyLimit {
+				return reply, errors.New("invalid call body")
+			}
+			body = bytes.NewReader(data)
+		}
+		req, err := http.NewRequestWithContext(ctx, c.Method, target, body)
+		if err != nil {
+			return reply, err
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for k, v := range c.Headers {
+			req.Header.Set(k, v)
+		}
+		// One transport exchange per executor attempt. Never follow Location.
+		req.Close = true
+		resp, err := transport.RoundTrip(req)
+		if err != nil {
+			return reply, err
+		}
+		defer resp.Body.Close()
+		reply.Status = resp.StatusCode
+		reply.Headers = map[string]string{}
+		for _, key := range []string{"Content-Type", "Content-Language", "Retry-After", "X-Request-Id", "X-Trace-Id"} {
+			if v := resp.Header.Get(key); v != "" {
+				reply.Headers[key] = v
+			}
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, bodyLimit+1))
+		if err != nil {
+			return reply, err
+		}
+		if len(data) > bodyLimit {
+			return reply, composition.ErrResponseTooLarge
+		}
+		if len(data) > 0 {
+			if !json.Valid(data) {
+				if !c.Proxy && resp.StatusCode >= 400 {
+					return reply, nil
+				}
+				return reply, errors.New("invalid upstream JSON")
+			}
+			reply.Body, err = decodeBody(data)
+		}
+		return reply, err
+	}
+	executor, err := composition.NewExecutor(flow, bindings, allow, composition.CallFunc(send))
+	if err != nil {
+		return err
+	}
+	mux.HandleFunc(spec.Endpoint.Method+" "+spec.Endpoint.Path, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != spec.Endpoint.Method {
+			w.Header().Set("Allow", spec.Endpoint.Method)
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		if !safePath(r.URL.EscapedPath()) {
+			http.Error(w, "invalid path", 400)
+			return
+		}
+		timeout := spec.TimeoutMS
+		if timeout == 0 {
+			timeout = 10000
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), time.Duration(timeout)*time.Millisecond)
+		defer cancel()
+		req := composition.Request{Endpoint: composition.Endpoint{Method: r.Method, Path: r.URL.EscapedPath()}}
+		if r.Body != nil && r.Body != http.NoBody {
+			data, err := io.ReadAll(io.LimitReader(r.Body, bodyLimit+1))
+			if err != nil || len(data) > bodyLimit {
+				http.Error(w, "invalid request body", 400)
+				return
+			}
+			if len(data) > 0 {
+				req.Body, err = decodeBody(data)
+				if err != nil {
+					http.Error(w, "invalid request JSON", 400)
+					return
+				}
+			}
+		}
+		if spec.Mode == "proxy" {
+			target := *r.URL
+			if filterQuery(&target) != nil {
+				http.Error(w, "invalid query", 400)
+				return
+			}
+			ctx = context.WithValue(ctx, queryKey{}, target.RawQuery)
+		}
+		reply, err := executor.Execute(ctx, req)
+		if err != nil {
+			status := 502
+			var failure *composition.Failure
+			if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &failure) && failure.Code == "TIMEOUT" {
+				status = 504
+			}
+			http.Error(w, "flow failed", status)
+			return
+		}
+		data, err := json.Marshal(reply.Body)
+		if err != nil || len(data) > bodyLimit || ctx.Err() != nil || reply.Status < 200 {
+			http.Error(w, "invalid result", 502)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		for k, v := range reply.Headers {
+			w.Header().Set(k, v)
+		}
+		w.WriteHeader(reply.Status)
+		if r.Method != "HEAD" && reply.Status != 204 && reply.Status != 205 && reply.Status != 304 {
+			w.Write(data)
+		}
+	})
+	return nil
+}
+
+type queryKey struct{}
+
+// Schema validation and path expansion use Go numbers. Preserve integer precision.
+func decodeBody(data []byte) (any, error) {
+	value, err := readJSON(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	return numbers(value)
+}
+
+func numbers(value any) (any, error) {
+	switch x := value.(type) {
+	case json.Number:
+		if i, err := x.Int64(); err == nil {
+			return i, nil
+		}
+		if u, err := strconv.ParseUint(string(x), 10, 64); err == nil {
+			return u, nil
+		}
+		return x.Float64()
+	case map[string]any:
+		for k, v := range x {
+			n, err := numbers(v)
+			if err != nil {
+				return nil, err
+			}
+			x[k] = n
+		}
+	case []any:
+		for i, v := range x {
+			n, err := numbers(v)
+			if err != nil {
+				return nil, err
+			}
+			x[i] = n
+		}
+	}
+	return value, nil
+}

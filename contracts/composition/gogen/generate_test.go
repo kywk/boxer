@@ -136,10 +136,14 @@ func TestStandalone(t *testing.T) {
 func TestRejectUnsupported(t *testing.T) {
 	e := example[composition.Environment](t, "environment")
 	for name, change := range map[string]func([]composition.Node){
-		"post":       func(n []composition.Node) { n[0].Method = "POST" },
-		"stream":     func(n []composition.Node) { n[2].OutputMode = "array" },
-		"dependency": func(n []composition.Node) { n[1].After = []string{"customer"} },
-		"invalid jq": func(n []composition.Node) { n[2].JQ = "(" },
+		"post":          func(n []composition.Node) { n[0].Method = "TRACE" },
+		"stream":        func(n []composition.Node) { n[2].OutputMode = "stream" },
+		"dependency":    func(n []composition.Node) { n[1].After = []string{"missing"} },
+		"secret":        func(n []composition.Node) { n[0].Headers = map[string]string{"Authorization": "private"} },
+		"unsafe retry":  func(n []composition.Node) { n[0].Method = "POST"; n[0].Retry.MaxAttempts = 2 },
+		"ignored field": func(n []composition.Node) { n[2].TimeoutMS = 10 },
+		"cache":         func(n []composition.Node) { n[0].Type = "cache" },
+		"invalid jq":    func(n []composition.Node) { n[2].JQ = "(" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := example[composition.Flow](t, "composition")

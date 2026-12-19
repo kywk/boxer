@@ -1,0 +1,22 @@
+package api
+
+import (
+ "net/http"
+
+ "{{.Module}}/internal/composition"
+)
+
+// New{{.Name}} returns a router for this endpoint alone.
+func New{{.Name}}(cfg Config)(http.Handler,error){
+ mux:=http.NewServeMux()
+ if err:=register{{.Name}}(mux,cfg);err!=nil{return nil,err}
+ return mux,nil
+}
+
+func register{{.Name}}(mux *http.ServeMux,cfg Config)error{
+ flow:={{.Flow}}
+ services:=map[string]string{
+ {{range $name,$base:=.Services}}{{printf "%q" $name}}:{{printf "%q" $base}},
+ {{end}}}
+ return registerFlow(mux,cfg,flow,services)
+}

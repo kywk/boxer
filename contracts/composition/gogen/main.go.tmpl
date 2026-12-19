@@ -19,6 +19,6 @@ func main(){
  listener,err:=net.Listen("tcp",*addr)
  if err!=nil{log.Fatal(err)}
  fmt.Println(listener.Addr())
- server:=http.Server{Handler:handler,ReadHeaderTimeout:5*time.Second}
+ server:=http.Server{Handler:handler,ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:15*time.Second}
  log.Fatal(server.Serve(listener))
 }
