@@ -140,9 +140,8 @@ package_plugin() {
   )
   [ -f "$plugin_dir/handler.lua" ] && [ -f "$plugin_dir/schema.lua" ] || fail 'Incomplete plugin'
   [ "$(handler_version "$plugin_dir/handler.lua")" = "$version" ] || fail 'Plugin version changed during packaging'
-  if [ "$component" = boxer-jq ]; then
-    [ -f "$plugin_dir/worker.lua" ] || fail 'Missing boxer-jq worker.lua'
-  else
+  [ -s "$plugin_dir/worker.lua" ] || fail "Missing $component worker.lua"
+  if [ "$component" = boxer ]; then
     cp "$repo/kong/README.md" "$payload/README.md"
   fi
   cp "$script_dir/check-kong.sh" "$script_dir/check-kong.lua" "$payload/"
@@ -173,46 +172,67 @@ ENV KONG_LUA_PACKAGE_PATH="/opt/boxer/?.lua;;" \\
 EOF
 }
 
+prepare_go() {
+  export GOWORK=off GOTOOLCHAIN=local GOPROXY=off GONOPROXY=none GOSUMDB=off CGO_ENABLED=0
+  cp -R "$repo/contracts" "$stage/contracts"
+  [ -z "$(find "$stage/contracts" -type l -print)" ] || fail 'Go source contains symlinks'
+  mkdir -p "$payload/build"
+  (cd "$stage/contracts" && cp go.mod go.sum "$payload/build/" && go mod verify)
+}
+
+check_go_locks() {
+  for file in go.mod go.sum; do
+    cmp -s "$stage/contracts/$file" "$payload/build/$file" || fail "Changed $file during build"
+  done
+}
+
 package_cli() {
-  mkdir -p "$payload/bin" "$payload/build" "$payload/examples"
-  cp -R "$repo/contracts" "$stage/cli-source"
-  [ -z "$(find "$stage/cli-source" -type l -print)" ] || fail 'CLI source contains symlinks'
-  cp "$stage/cli-source/go.mod" "$stage/cli-source/go.sum" "$payload/build/"
-  binary=boxer
-  [ "$target_os" != windows ] || binary=boxer.exe
+  prepare_go
+  mkdir -p "$payload/bin" "$payload/examples"
   (
-    cd "$stage/cli-source"
-    go mod verify
-    go build -mod=readonly -trimpath -buildvcs=false -o "$payload/bin/$binary" ./cmd/boxer
+    cd "$stage/contracts"
+    go build -mod=readonly -trimpath -buildvcs=false -o "$payload/bin/" ./cmd/boxer ./cmd/boxer-jq-config
   )
-  cmp -s "$stage/cli-source/go.mod" "$payload/build/go.mod" && cmp -s "$stage/cli-source/go.sum" "$payload/build/go.sum" || fail 'Go module lock files changed during build'
-  cp "$repo/docs/composition/examples/"*.yaml "$payload/examples/"
+  check_go_locks
+  cp "$repo/docs/composition/examples/"*.yaml "$repo/kong/tests/boxer-jq/delegation.yaml" "$payload/examples/"
   (
     cd "$payload"
-    printf 'source=contracts/cmd/boxer\nrelease=%s\n' "$version"
+    printf 'source=contracts/cmd/boxer,contracts/cmd/boxer-jq-config\nrelease=%s\n' "$version"
     go version
-    go version -m "bin/$binary"
+    go version -m bin/*
   ) > "$payload/BUILDINFO.txt"
 }
 
 package_manager_ui() {
-  mkdir -p "$stage/ui-source" "$payload/build"
-  # Build in a separate copy so npm/Vite cannot alter the checkout or reuse an old dist.
+  prepare_go
+  # Preserve relative imports and engine/build.sh's path to contracts.
+  ui="$stage/frontend/b1"
+  shared="$stage/frontend/manager-integration"
+  mkdir -p "$ui" "$shared"
+  cp "$repo/frontend/manager-integration/protocol.js" "$repo/frontend/manager-integration/graph.js" "$shared/"
   tar -C "$project" --exclude='node_modules' --exclude='dist' --exclude='.git' \
-    --exclude='.env*' --exclude='.npmrc' --exclude='.DS_Store' -cf "$stage/ui-source.tar" .
-  tar -xf "$stage/ui-source.tar" -C "$stage/ui-source"
-  [ -z "$(find "$stage/ui-source" -type l -print)" ] || fail 'UI source contains symlinks'
+    --exclude='public/engine' --exclude='.env*' --exclude='.npmrc' --exclude='.DS_Store' -cf "$stage/ui-source.tar" .
+  tar -xf "$stage/ui-source.tar" -C "$ui"
+  [ -z "$(find "$ui" -type l -print)" ] || fail 'UI source contains symlinks'
   (
-    cd "$stage/ui-source"
+    cd "$ui"
     test -f package.json && test -f package-lock.json || fail 'UI requires package.json and package-lock.json'
     npm ci --offline --no-audit --no-fund --engine-strict
+    GOFLAGS='-mod=readonly -buildvcs=false' sh engine/build.sh
+    rm -f public/engine/.gitignore
     npm_config_offline=true npm run build -- --base=./
-    [ -f dist/index.html ] || fail 'UI build did not produce dist/index.html'
+    [ -s dist/index.html ] || fail 'UI build did not produce dist/index.html'
+    for asset in boxer.wasm worker.js; do
+      [ -s "dist/engine/$asset" ] && cmp -s "public/engine/$asset" "dist/engine/$asset" ||
+        fail "Missing or changed dist/engine/$asset"
+    done
     cp -R dist "$payload/web"
     cp package.json package-lock.json "$payload/build/"
   )
+  check_go_locks
   {
     printf 'source=%s\nrelease=%s\nbase=./\n' "${project#"$repo/"}" "$version"
+    go version
     printf 'node='; node --version
     printf 'npm='; npm --version
   } > "$payload/BUILDINFO.txt"
@@ -238,8 +258,7 @@ package_bundle() {
       [ "$#" -eq 1 ] || usage
       version=$1
       safe_label "$version"
-      # Check go.sum with the local module cache and prohibit network/toolchain downloads.
-      export GOWORK=off GOTOOLCHAIN=local GOPROXY=off GONOPROXY=none GOSUMDB=off CGO_ENABLED=0
+      export GOWORK=off GOTOOLCHAIN=local
       target_os=$(go env GOOS)
       target_arch=$(go env GOARCH)
       safe_label "$target_os"

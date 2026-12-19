@@ -15,13 +15,12 @@ if package.loaded["kong.plugins.boxer.budget"] then
   print("OpenSSL CRYPTO_memcmp: OK")
 end
 
-if arg[4] == "1" then
+require "ngx.pipe"
+do
   local ffi = require "ffi"
   ffi.load("/usr/local/kong/lib/libjq.so.1")
   print("libjq.so.1: loaded")
-end
-if arg[5] == "1" then
-  local ffi = require "ffi"
+
   local seccomp = ffi.load("libseccomp.so.2")
   print("libseccomp.so.2: loaded")
   local ok, v = pcall(function()
