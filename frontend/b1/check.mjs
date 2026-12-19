@@ -196,3 +196,110 @@ test('本機復原保留檔名、錯誤原文與未匯出狀態，舊草稿採�
   assert.equal(restoreFile(source, source).dirty, false)
   assert.deepEqual(restoreFile(text, source), { name: 'composition.yaml', text, dirty: true })
 })
+
+import { effectScope, nextTick } from 'vue'
+import { useFileDraft } from './prototype/useFileDraft.ts'
+import { useSelection } from './prototype/useSelection.ts'
+import { useSimulationTrace } from './prototype/useSimulationTrace.ts'
+
+function editorScope(t) {
+  const scope = effectScope()
+  globalThis.window = Object.assign(new EventTarget(), { confirm: () => false })
+  t.after(() => {
+    scope.stop()
+    delete globalThis.window
+  })
+  return scope
+}
+
+test('新匯入優先，同原文換檔仍更新草稿，卸載後忽略未完成匯入', async t => {
+  const scope = editorScope(t)
+  const session = { text: source, update() {} }
+  const draft = scope.run(() => useFileDraft({ id: 'local', source, writable: true, session }))
+  const slow = Promise.withResolvers()
+  const file = { name: 'slow.yaml', size: 1, arrayBuffer: () => slow.promise }
+  const pending = draft.importFile(file)
+  const text = source + '# new'
+  await draft.importFile(new File([text], 'new.yaml'))
+  slow.resolve(new TextEncoder().encode(source))
+  await pending
+  assert.equal(draft.source.value, text)
+  assert.equal(draft.filename.value, 'new.yaml')
+  await draft.importFile(new File([text], 'copy.yaml'))
+  assert.deepEqual(restoreFile(session.text, source), { name: 'copy.yaml', text, dirty: false })
+  const late = draft.importFile(file)
+  scope.stop()
+  await late
+  assert.equal(draft.fileVersion.value, 2)
+})
+
+test('儲存失敗與未匯出各自觸發離開警告，錯誤原文保留有效畫布並可重開', async t => {
+  const scope = editorScope(t)
+  let failed = true
+  const session = { text: source, update() { if (failed) throw Error('full') } }
+  const open = () => scope.run(() => useFileDraft({ id: 'local', source, writable: true, session }))
+  const draft = open()
+  const warned = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  draft.save()
+  await nextTick()
+  assert.equal(draft.dirty.value, false)
+  assert.equal(draft.canLeave(), false)
+  assert.ok(warned())
+  failed = false
+  draft.save()
+  await nextTick()
+  assert.ok(draft.canLeave())
+  assert.ok(!warned())
+  const valid = source.replace('customer-overview', 'edited')
+  draft.change(valid)
+  await nextTick()
+  const broken = valid + 'bad: ['
+  draft.change(broken)
+  await nextTick()
+  assert.equal(draft.valid.value, valid)
+  assert.equal(draft.graph.value.name, 'edited')
+  assert.ok(warned())
+  draft.cancel()
+  assert.equal(draft.source.value, broken)
+  const reopened = open()
+  assert.equal(reopened.source.value, broken)
+  assert.ok(reopened.locked.value && reopened.dirty.value)
+  draft.change(draft.valid.value, undefined, true)
+  await nextTick()
+  assert.ok(!draft.locked.value)
+  scope.stop()
+  assert.ok(!warned())
+})
+
+test('Manager 實例各自儲存，復原同步選取和追蹤有效性', async t => {
+  const scope = editorScope(t)
+  const open = id => scope.run(() => {
+    const session = { text: source, update() {} }
+    const draft = useFileDraft({ id, source, writable: true, session })
+    const selection = useSelection(draft.graph, draft.selected, draft.locked, draft.change)
+    const trace = useSimulationTrace(draft.graph, draft.blocked, () => draft.current.value.issue)
+    return { session, draft, selection, trace }
+  })
+  const { draft, selection, trace, session } = open('A')
+  const other = open('B')
+  trace.breakpoint.value = 'policies'
+  assert.equal(trace.run(false), 'policies')
+  assert.equal(trace.cursor.value, 1)
+  const copy = selection.duplicate()
+  await nextTick()
+  assert.ok(copy)
+  assert.equal(selection.node.value.id, copy)
+  assert.ok(trace.stale.value)
+  assert.deepEqual(trace.status.value, {})
+  assert.equal(session.text, draft.source.value)
+  assert.notEqual(session.text, source)
+  assert.equal(other.session.text, source)
+  assert.equal(other.selection.clipboard.value.length, 0)
+  assert.equal(other.trace.events.value.length, 0)
+  assert.equal(other.draft.selected.value, 'compose')
+  draft.travel(true)
+  await nextTick()
+  assert.equal(selection.node.value.id, 'compose')
+  assert.ok(!trace.stale.value)
+  assert.ok(trace.status.value.policies)
+})
