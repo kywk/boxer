@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -179,21 +178,9 @@ func (r *execution) resolve(ref string) (any, error) {
 }
 
 func (r *execution) eval(n Node) (any, error) {
-	for _, id := range n.After {
-		if _, err := r.resolve(id); err != nil {
-			return nil, err
-		}
-	}
-	in := map[string]any{}
-	for _, k := range slices.Sorted(maps.Keys(n.Inputs)) {
-		v, err := r.resolve(n.Inputs[k])
-		if err != nil {
-			return nil, err
-		}
-		in[k] = v
-	}
-	fail := func(msg string) (any, error) {
-		return nil, &Failure{Code: "NODE", Category: n.Type, Node: n.ID, Message: msg}
+	in, err := r.resolveInputs(n)
+	if err != nil {
+		return nil, err
 	}
 	switch n.Type {
 	case "cache":
@@ -206,73 +193,15 @@ func (r *execution) eval(n Node) (any, error) {
 		return in["value"], nil
 	case "validation":
 		if path := n.Schema.invalid(in["value"], "$"); path != "" {
-			return fail("validation failed at " + path)
+			return nil, n.failure("validation failed at " + path)
 		}
 		return in["value"], nil
 	case "service_request":
 		return in["body"], nil
 	case "call":
-		path, err := callPath(n.Path, in)
-		if err != nil {
-			return fail(err.Error())
-		}
-		body := in["body"]
-		if strings.Contains(n.Path, "{body}") {
-			body = nil
-		}
-		v, err := r.call(n, path, body, -1, false)
-		if err == nil {
-			return v, nil
-		}
-		if cause := context.Cause(r.ctx); cause != nil {
-			return nil, cause
-		}
-		failure := masked(err)
-		var fallback any
-		switch n.OnError {
-		case "branch":
-			fallback, err = r.resolve(n.Fallback)
-			if err != nil {
-				return nil, err
-			}
-		case "default":
-			fallback = n.Default
-		case "skip":
-		default:
-			return nil, err
-		}
-		return map[string]any{"body": fallback, "skipped": n.OnError == "skip", "error": failure}, nil
+		return r.callNode(n, in)
 	case "jq", "branch", "switch":
-		value, err := RunJQ(r.ctx, n.JQ, cmp.Or(n.OutputMode, "single"), in, 1024)
-		if err == errResults {
-			r.stop(&Failure{Code: "JQ_LIMIT", Node: n.ID, Category: "limit", Message: err.Error()})
-			return nil, context.Cause(r.ctx)
-		}
-		if err != nil {
-			return fail(err.Error())
-		}
-		if n.Type == "jq" {
-			return value, nil
-		}
-		target := n.Else
-		if n.Type == "branch" {
-			b, ok := value.(bool)
-			if !ok {
-				return fail("expected boolean")
-			}
-			if b {
-				target = n.Then
-			}
-		} else {
-			key, ok := scalarKey(value)
-			if !ok {
-				return fail("expected scalar")
-			}
-			if ref, ok := n.Cases[key]; ok {
-				target = ref
-			}
-		}
-		return r.resolve(target)
+		return r.jqNode(n, in)
 	case "merge":
 		if n.Mode == "named" {
 			return in, nil
@@ -287,7 +216,7 @@ func (r *execution) eval(n Node) (any, error) {
 		}
 		v, err := merge(n, parts)
 		if err != nil {
-			return fail(err.Error())
+			return nil, n.failure(err.Error())
 		}
 		return v, nil
 	case "parallel", "allSettled", "forEach":
@@ -299,5 +228,5 @@ func (r *execution) eval(n Node) (any, error) {
 		}
 		return Reply{Status: status, Headers: maps.Clone(n.Headers), Body: in["body"]}, nil
 	}
-	return fail("unsupported node")
+	return nil, n.failure("unsupported node")
 }

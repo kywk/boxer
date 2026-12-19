@@ -107,25 +107,83 @@ func TestCallPolicy(t *testing.T) {
 }
 
 func TestFallbackBudget(t *testing.T) {
-	for _, limit := range []int{2, 3} {
-		f, e := documents(t, fmt.Sprintf("aggregate\n  maxCalls: %d", limit), `    - {id: backup, type: call, method: GET, service: customer-api, path: /b}
-`+call+", retry: {maxAttempts: 2}, onError: branch, fallback: backup.body"+finish)
-		count := 0
-		x, err := NewExecutor(f, e, sandbox, CallFunc(func(ctx context.Context, r CallRequest) (Reply, error) {
-			count++
-			if r.Node == "backup" {
-				return Reply{Status: 200, Body: "backup"}, nil
+	for _, tc := range []struct {
+		name   string
+		limit  int
+		cancel bool
+		want   []string
+	}{
+		{"cancel", 3, true, []string{"source/1"}},
+		{"limit", 2, false, []string{"source/1", "source/2"}},
+		{"fallback", 3, false, []string{"source/1", "source/2", "backup/1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, e := documents(t, fmt.Sprintf("aggregate\n  maxCalls: %d", tc.limit)+handler, `    - {id: backup, type: call, method: GET, service: customer-api, path: /b}
+`+call+`, retry: {maxAttempts: 2}, onError: branch, fallback: backup.body}
+    - {id: out, type: merge, mode: named, inputs: {body: source.body, error: source.error, skipped: source.skipped}}
+`+result)
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			stop := errors.New("request canceled")
+			var calls []string
+			x, err := NewExecutor(f, e, sandbox, CallFunc(func(_ context.Context, r CallRequest) (Reply, error) {
+				calls = append(calls, fmt.Sprintf("%s/%d", r.Node, r.Attempt))
+				if tc.cancel {
+					cancel(stop)
+				}
+				if r.Node == "backup" {
+					return Reply{Status: 200, Body: "backup"}, nil
+				}
+				return Reply{Status: 503, Body: "secret"}, nil
+			}))
+			if err != nil {
+				t.Fatal(err)
 			}
-			return Reply{Status: 503}, nil
-		}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := x.Execute(context.Background(), Request{Endpoint: f.Spec.Endpoint})
-		var failure *Failure
-		if count != limit || limit == 2 && (!errors.As(err, &failure) || failure.Code != "CALL_LIMIT") || limit == 3 && (err != nil || got.Body != "backup") {
-			t.Fatal(got, count, err)
-		}
+			got, err := x.Execute(ctx, Request{Endpoint: f.Spec.Endpoint})
+			if !reflect.DeepEqual(calls, tc.want) {
+				t.Fatalf("calls %v, want %v", calls, tc.want)
+			}
+			var failure *Failure
+			switch {
+			case tc.cancel:
+				if !errors.Is(err, stop) || !reflect.DeepEqual(got, Reply{}) {
+					t.Fatal(got, err)
+				}
+			case tc.limit == 2:
+				if !errors.As(err, &failure) || failure.Code != "CALL_LIMIT" || failure.Node != "backup" || failure.Attempt != 1 || !reflect.DeepEqual(got, Reply{}) {
+					t.Fatal(got, err)
+				}
+			default:
+				want := map[string]any{"body": "backup", "skipped": false, "error": map[string]any{
+					"code": "HTTP_STATUS", "category": "http", "node": "source", "status": 503, "attempt": 2, "retryable": true,
+				}}
+				if err != nil || got.Status != 200 || !reflect.DeepEqual(got.Body, want) {
+					t.Fatal(got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestEvalJQLimit(t *testing.T) {
+	f, e := documents(t, "aggregate"+handler, call+`}
+    - {id: first, type: call, service: customer-api, method: GET, path: /first}
+    - {id: late, type: call, service: customer-api, method: GET, path: /late}
+    - {id: overflow, type: jq, inputs: {v: source.body}, jq: 'range(0; .v)', outputMode: array}
+    - {id: out, type: merge, mode: named, after: [first], inputs: {z: late.body, a: overflow}}
+`+result)
+	var calls []string
+	x, err := NewExecutor(f, e, sandbox, CallFunc(func(_ context.Context, r CallRequest) (Reply, error) {
+		calls = append(calls, r.Node)
+		return Reply{Status: 200, Body: 1025}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := x.Execute(context.Background(), Request{Endpoint: f.Spec.Endpoint})
+	var failure *Failure
+	if !errors.As(err, &failure) || failure.Code != "JQ_LIMIT" || failure.Node != "overflow" || !reflect.DeepEqual(got, Reply{}) || !reflect.DeepEqual(calls, []string{"first", "source"}) {
+		t.Fatal(got, err, calls)
 	}
 }
 
