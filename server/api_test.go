@@ -154,6 +154,7 @@ func TestManagement(t *testing.T) {
 	exec("UPDATE memberships SET role='Admin' WHERE actor='test'")
 	// Exercise v2 with the same session and isolated schema.
 	{
+		t.Setenv("BOXER_COMPOSITION_KONG_ENABLED", "")
 		const collection = compositionRoot + "/demo/flows"
 		var item struct{ FlowID string }
 		data := object{"yaml": sampleComposition}
@@ -205,6 +206,73 @@ func TestManagement(t *testing.T) {
 		if !strings.Contains(call(200, "GET", compositionRoot+"/demo/audit-events?deploymentId="+again.ID, nil, "").Body.String(), "ROLLBACK_EXPORT") {
 			t.Fatal("missing export event")
 		}
+		t.Run("managed", func(t *testing.T) {
+			writes, drift, unhealthy := syntheticGraph(t)
+			original := s.gateway
+			s.gateway = "https://gateway.example.test"
+			defer func() { s.gateway = original }()
+			t.Setenv("BOXER_COMPOSITION_KONG_ENABLED", "1")
+			var managed struct{ FlowID string }
+			read(call(201, "POST", collection, data, ""), &managed)
+			path := collection + "/" + managed.FlowID
+			validate := object{"target": "kong", "draftVersion": 1}
+			read(call(200, "POST", path+"/validate", validate, ""), &preview)
+			submit := object{"previewId": preview.PreviewID}
+			publish := path + "/deployments"
+			exec("UPDATE memberships SET role='Developer' WHERE actor='test'")
+			call(403, "POST", publish, submit, "managed")
+			exec("UPDATE memberships SET role='Admin' WHERE actor='test'")
+			t.Setenv("BOXER_COMPOSITION_KONG_ENABLED", "")
+			call(422, "POST", publish, submit, "managed")
+			t.Setenv("BOXER_COMPOSITION_KONG_ENABLED", "1")
+			if writes.Load() != 0 {
+				t.Fatal("premature write")
+			}
+			unhealthy.Store(true)
+			read(call(201, "POST", publish, submit, "isolate"), &first)
+			if first.Status != "ISOLATED" || writes.Load() != 4 {
+				t.Fatal(first, writes.Load())
+			}
+			unhealthy.Store(false)
+			read(call(200, "POST", path+"/validate", validate, ""), &preview)
+			submit["previewId"] = preview.PreviewID
+			result := call(201, "POST", publish, submit, "managed")
+			read(result, &first)
+			read(call(201, "POST", publish, submit, "managed"), &again)
+			if first != again || first.Status != "CP_ACCEPTED" || writes.Load() != 5 {
+				t.Fatal(first, again, writes.Load())
+			}
+			if !strings.Contains(call(200, "GET", result.Header().Get("Location"), nil, "").Body.String(), "OBSERVED") {
+				t.Fatal("missing observation")
+			}
+			edited := strings.Replace(sampleComposition, "id: result", "id: changed", 1)
+			call(200, "PUT", path+"/draft", object{"yaml": edited}, etag(1))
+			validate["draftVersion"] = 2
+			read(call(200, "POST", path+"/validate", validate, ""), &preview)
+			submit["previewId"] = preview.PreviewID
+			drift.Store(true)
+			call(409, "POST", publish, submit, "update")
+			if writes.Load() != 5 {
+				t.Fatal("wrote over drift")
+			}
+			drift.Store(false)
+			call(201, "POST", publish, submit, "update")
+			read(call(200, "POST", path+"/validate", object{"target": "kong", "sourceRevision": 2}, ""), &preview)
+			submit["previewId"] = preview.PreviewID
+			read(call(201, "POST", publish, submit, "restore"), &again)
+			if again.Revision != 4 || writes.Load() != 7 || !strings.Contains(call(200, "GET", compositionRoot+"/demo/audit-events?deploymentId="+again.ID, nil, "").Body.String(), "ROLLBACK") {
+				t.Fatal("missing rollback")
+			}
+			unhealthy.Store(true)
+			read(call(200, "POST", path+"/validate", validate, ""), &preview)
+			submit["previewId"] = preview.PreviewID
+			read(call(201, "POST", publish, submit, "unhealthy"), &again)
+			if again.Status != "COMPENSATED" || writes.Load() != 9 {
+				t.Fatal(again, writes.Load())
+			}
+			call(200, "POST", path+"/validate", validate, "")
+		})
+
 	}
 
 	call(200, "GET", path, nil, "")

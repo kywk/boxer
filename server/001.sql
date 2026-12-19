@@ -142,3 +142,12 @@ CREATE TABLE IF NOT EXISTS composition_previews (
     FOREIGN KEY (workspace,flow) REFERENCES composition_flows,
     FOREIGN KEY (workspace,flow,source) REFERENCES composition_exports
 );
+
+ALTER TABLE composition_previews ADD COLUMN IF NOT EXISTS target text NOT NULL DEFAULT 'kong-export';
+ALTER TABLE composition_exports ADD COLUMN IF NOT EXISTS target text NOT NULL DEFAULT 'kong-export';
+ALTER TABLE composition_exports ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'EXPORTED';
+ALTER TABLE composition_exports ADD COLUMN IF NOT EXISTS observations jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE composition_exports ADD COLUMN IF NOT EXISTS route_id text;
+ALTER TABLE composition_exports ADD COLUMN IF NOT EXISTS plugin_id text;
+ALTER TABLE composition_exports ADD COLUMN IF NOT EXISTS graph jsonb;
+ALTER TABLE composition_exports ADD COLUMN IF NOT EXISTS destination text;

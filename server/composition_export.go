@@ -12,6 +12,7 @@ import (
 	"github.com/boxer/contracts"
 	"github.com/boxer/contracts/composition"
 	"github.com/boxer/contracts/composition/konggen"
+	"github.com/boxer/server/kongadmin"
 	"gopkg.in/yaml.v3"
 )
 
@@ -119,7 +120,7 @@ func (s *server) compositionPublish(w http.ResponseWriter, r request) error {
 		if err := r.decode(&req); err != nil {
 			return err
 		}
-		if req.Target != exportTarget {
+		if req.Target != exportTarget && !(req.Target == managedTarget && managedEnabled()) {
 			return invalid("target")
 		}
 		if (req.Draft == nil) == (req.Source == nil) {
@@ -153,7 +154,7 @@ func (s *server) compositionPublish(w http.ResponseWriter, r request) error {
 	var expectedHash string
 	if !preview {
 		var prior string
-		err = tx.QueryRow(`SELECT id,revision,preview FROM composition_exports WHERE workspace=$1 AND flow=$2 AND actor=$3 AND idem=$4`, r.workspace, r.flow, r.actor, key).Scan(&job.ID, &job.Revision, &prior)
+		err = tx.QueryRow(`SELECT id,revision,preview,status FROM composition_exports WHERE workspace=$1 AND flow=$2 AND actor=$3 AND idem=$4`, r.workspace, r.flow, r.actor, key).Scan(&job.ID, &job.Revision, &prior, &job.Status)
 		if err == nil {
 			if prior != submit.PreviewID {
 				return fail(409)
@@ -163,13 +164,17 @@ func (s *server) compositionPublish(w http.ResponseWriter, r request) error {
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		err = tx.QueryRow(`SELECT source,environment,hash FROM composition_previews WHERE workspace=$1 AND flow=$2 AND id=$3 AND version=$4 AND revision=$5 AND expires_at>clock_timestamp()`, r.workspace, r.flow, submit.PreviewID, version, job.Revision).Scan(&req.Source, &req.Environment, &expectedHash)
+		err = tx.QueryRow(`SELECT source,environment,hash,target FROM composition_previews WHERE workspace=$1 AND flow=$2 AND id=$3 AND version=$4 AND revision=$5 AND expires_at>clock_timestamp()`, r.workspace, r.flow, submit.PreviewID, version, job.Revision).Scan(&req.Source, &req.Environment, &expectedHash, &req.Target)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fail(409)
 		}
 		if err != nil {
 			return err
 		}
+	}
+	managed := req.Target == managedTarget
+	if req.Target != exportTarget && (!managed || !managedEnabled()) {
+		return invalid("target")
 	}
 	if req.Draft != nil && *req.Draft != version {
 		return fail(409)
@@ -199,13 +204,49 @@ func (s *server) compositionPublish(w http.ResponseWriter, r request) error {
 		return err
 	}
 	hash := contracts.PlanHash(string(artifact))
+	var graph kongadmin.Graph
+	var config any
+	affected := object{"route": f.Metadata.Name, "path": f.Spec.Endpoint.Path, "method": f.Spec.Endpoint.Method, "plugin": "boxer"}
+	if !preview {
+		if err = authorizeComposition(tx, r); err != nil {
+			return err
+		}
+	}
+	if managed {
+		graph, err = managedGraph(tx, r, f, env, artifact, &previousHash)
+		if err != nil {
+			return err
+		}
+		if req.Source != nil {
+			var same bool
+			if err = tx.QueryRow("SELECT target='kong' AND status='CP_ACCEPTED' AND environment=$4 AND destination=$5 AND graph=$6::jsonb FROM composition_exports WHERE workspace=$1 AND flow=$2 AND revision=$3", r.workspace, r.flow, *req.Source, environment, graph.Destination, string(graph.Config)).Scan(&same); err != nil {
+				return err
+			}
+			if !same {
+				return fail(409)
+			}
+		}
+		hash = graphHash(graph, environment)
+		config = string(graph.Config)
+		affected["host"] = graph.Host
+		affected["route"] = graph.RouteName()
+		job.Status = "APPLYING"
+	}
+	if !preview && hash != expectedHash {
+		return fail(409)
+	}
+	if managed {
+		if err = graphError(graph.Check(r.Context())); err != nil {
+			return err
+		}
+	}
 	if preview {
 		if _, err = tx.Exec("DELETE FROM composition_previews WHERE workspace=$1 AND flow=$2 AND expires_at<=now()", r.workspace, r.flow); err != nil {
 			return err
 		}
 		var expires string
-		err = tx.QueryRow(`INSERT INTO composition_previews(workspace,flow,version,revision,source,environment,hash)
- VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,expires_at`, r.workspace, r.flow, version, job.Revision, req.Source, environment, hash).Scan(&submit.PreviewID, &expires)
+		err = tx.QueryRow(`INSERT INTO composition_previews(workspace,flow,version,revision,source,environment,hash,target)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,expires_at`, r.workspace, r.flow, version, job.Revision, req.Source, environment, hash, req.Target).Scan(&submit.PreviewID, &expires)
 		if err != nil {
 			return err
 		}
@@ -215,41 +256,22 @@ func (s *server) compositionPublish(w http.ResponseWriter, r request) error {
 		return reply(w, 200, object{
 			"previewId": submit.PreviewID, "expiresAt": expires, "revision": job.Revision,
 			"sourceRevision": req.Source, "draftVersion": version, "environmentVersion": environment,
-			"planHash": hash, "previousPlanHash": previousHash, "target": exportTarget, "exportOnly": true,
-			"diagnostics": []object{}, "affectedResources": []object{{
-				"route": f.Metadata.Name, "path": f.Spec.Endpoint.Path, "method": f.Spec.Endpoint.Method, "plugin": "boxer",
-			}},
+			"planHash": hash, "previousPlanHash": previousHash, "target": req.Target, "exportOnly": !managed,
+			"diagnostics": []object{}, "affectedResources": []object{affected},
 		})
 	}
-	if hash != expectedHash {
-		return fail(409)
-	}
-	var allowed bool
-	if r.actor != "local:demo" {
-		digest := contracts.PlanHash(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-		err = tx.QueryRow("SELECT true FROM sessions WHERE actor=$1 AND digest=$2 AND expires_at>clock_timestamp() FOR SHARE", r.actor, digest).Scan(&allowed)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fail(401)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	err = tx.QueryRow("SELECT true FROM memberships WHERE workspace=$1 AND actor=$2 AND role IN ('Publisher','Admin') FOR SHARE", r.workspace, r.actor).Scan(&allowed)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fail(403)
-	}
-	if err != nil {
-		return err
-	}
-	// One immutable row is the revision, completed export job and audit event.
-	err = tx.QueryRow(`INSERT INTO composition_exports(workspace,flow,revision,source,actor,idem,preview,yaml,version,environment,artifact,hash)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`, r.workspace, r.flow, job.Revision, req.Source, r.actor, key, submit.PreviewID, raw, version, environment, string(artifact), hash).Scan(&job.ID)
+	err = tx.QueryRow(`INSERT INTO composition_exports(workspace,flow,revision,source,actor,idem,preview,yaml,version,environment,artifact,hash,target,status,graph,destination)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`, r.workspace, r.flow, job.Revision, req.Source, r.actor, key, submit.PreviewID, raw, version, environment, string(artifact), hash, req.Target, job.Status, config, graph.Destination).Scan(&job.ID)
 	if err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	if managed {
+		if err = s.applyGraph(r, &job, graph, environment); err != nil {
+			return err
+		}
 	}
 	return exported(w, r, job)
 }
@@ -261,12 +283,34 @@ func exported(w http.ResponseWriter, r request, job deployment) error {
 
 func (s *server) compositionJob(w http.ResponseWriter, r request) error {
 	var data json.RawMessage
-	err := s.db.QueryRowContext(r.Context(), `SELECT row_to_json(j) FROM (SELECT id AS "deploymentId",flow AS "flowId",revision,source AS "sourceRevision",hash AS "planHash",environment AS "environmentVersion", 'EXPORTED' AS status,'kong-export' AS target,true AS "exportOnly",'[]'::json AS nodes,
- CASE WHEN source IS NULL THEN 'EXPORT' ELSE 'ROLLBACK_EXPORT' END AS operation,
- CASE WHEN EXISTS (SELECT FROM memberships WHERE workspace=$1 AND actor=$3 AND role IN ('Publisher','Admin'))
+	err := s.db.QueryRowContext(r.Context(), `SELECT row_to_json(j) FROM (SELECT id AS "deploymentId",flow AS "flowId",revision,source AS "sourceRevision",hash AS "planHash",environment AS "environmentVersion", status,target,target='kong-export' AS "exportOnly",observations AS nodes,
+ CASE WHEN target='kong' THEN CASE WHEN source IS NULL THEN 'PUBLISH' ELSE 'ROLLBACK' END WHEN source IS NULL THEN 'EXPORT' ELSE 'ROLLBACK_EXPORT' END AS operation,
+ CASE WHEN target='kong-export' AND EXISTS (SELECT FROM memberships WHERE workspace=$1 AND actor=$3 AND role IN ('Publisher','Admin'))
  THEN artifact END AS artifact FROM composition_exports WHERE workspace=$1 AND id=$2) j`, r.workspace, r.PathValue("deploymentId"), r.actor).Scan(&data)
 	if err != nil {
 		return err
 	}
 	return reply(w, 200, data)
+}
+
+func authorizeComposition(tx *sql.Tx, r request) error {
+	var allowed bool
+	if r.actor != "local:demo" {
+		digest := contracts.PlanHash(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		err := tx.QueryRow("SELECT true FROM sessions WHERE actor=$1 AND digest=$2 AND expires_at>clock_timestamp() FOR SHARE", r.actor, digest).Scan(&allowed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fail(401)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	err := tx.QueryRow("SELECT true FROM memberships WHERE workspace=$1 AND actor=$2 AND role IN ('Publisher','Admin') FOR SHARE", r.workspace, r.actor).Scan(&allowed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fail(403)
+	}
+	if err != nil {
+		return err
+	}
+	return nil
 }

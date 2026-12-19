@@ -29,3 +29,14 @@
 在草稿 program 最外層放入 `{"op":"include","flowId":"同工作區的 UUID","revision":1}`。只讀不可變版本，重新驗證來源授權、計畫與雜湊。最多展開五層，禁止循環。子流程沿用入口 id，限串行呼叫及參照投影，不支援子流程全域處理器。子回應 body 各欄位名稱成為父流程變數，重名會被拒絕。子流程的標頭不會帶入父回應。
 
 內部操作以 `_sub<指令索引>_` 開頭，索引從 0 起算。例如第一個指令引用的子流程在案例使用 `_sub0_customer`。父流程不可直接讀取這些內部變數。送往 Runtime 的計畫只包含展開結果。需要支援 program 的契約版本，舊契約會拒絕新增欄位。尚未支援跨 HTTP 聚合的可信預算傳遞，編譯時拒絕可辨識的受管入口，無法判斷外部別名或代理改寫。
+
+## B6-01 受管 Composition 發布（v2）
+
+預設只提供 `target: kong-export`。只在隔離環境設定 `BOXER_COMPOSITION_KONG_ENABLED=1` 與專用的 `BOXER_COMPOSITION_KONG_HOST`。沿用 `BOXER_KONG_ADMIN`、`BOXER_KONG_TOKEN`、`BOXER_KONG_WORKSPACES` 與逗號分隔的 `BOXER_KONG_PROBES`。探測網址須為無路徑的獨立 Proxy 根網址。Kong 須允許 Admin API 寫入、安裝支援原生 Composition 的 boxer，且其 `BOXER_AGGREGATE_SERVICES` 須與流程使用的服務一致。受管路由應由單一管理服務獨占寫入，Kong 的讀回比對無法防止外部寫入者在檢查與寫入之間修改設定。
+
+1. 以工作區 Developer 以上權限對 `/api/v2/workspaces/{workspaceId}/flows/{flowId}/validate` 送出 `POST {"target":"kong","draftVersion":1}`。限有登入工作階段、GET、單一 `{id}`、aggregate、2xx 回應、工作區本地且免憑證的目錄呼叫。服務來源限 HTTPS 或 127.0.0.1 HTTP。拒絕共享授權與本機匿名示範身分。
+2. Publisher 或 Admin 以 `Idempotency-Key` 對同一流程的 `/deployments` 送出 `POST {"previewId":"預覽的 UUID"}`。重送相同請求可取回同一作業。回滾時改以 `{"target":"kong","sourceRevision":2}` 重新預覽和發布，只接受設定、環境及目的地均相符的已確認版本。
+3. 讀取 Location 指向的作業及工作區 `/audit-events`。首發先隔離再掛載，控制面讀回一致且各節點以 `C001` 探測得到預期 HTTP 狀態才回報 `CP_ACCEPTED`。原生圖沒有版本雜湊回應標頭，`OBSERVED` 僅記錄 HTTP 結果，無法證明實際服務版本。
+4. 探測失敗且設定仍符合候選版本時，首發回到 `ISOLATED`，可重新預覽相同設定後再啟用。更新則還原先前設定並讀回，記為 `COMPENSATED`。若結果為 `UNKNOWN` 或程序中斷停在 `APPLYING`，後續受管發布會遭拒，須人工核對資料庫、路由、外掛及各節點，避免盲目重送。
+
+合成驗證使用 `BOXER_LAB_PG=postgres:16.11-alpine` 的一次性 PostgreSQL，以及 `TestManagement/managed` 建立的本機 HTTP 測試伺服器。此案例未驗證實體 Kong 拓撲。
