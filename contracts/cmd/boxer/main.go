@@ -51,101 +51,46 @@ func run(args []string) (int, error) {
 	if len(args) == 0 {
 		return 2, errors.New(usage)
 	}
-	cmd, args := args[0], args[1:]
-	if cmd == "editor" {
-		return editor(args)
+	if args[0] == "editor" {
+		return editor(args[1:])
 	}
-	flags := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	var p project
-	var target, out, name, addr, platform string
-	target = "go"
-	flags.StringVar(&p.Env, "env", "", "environment file")
-	switch cmd {
-	case "validate":
-		flags.StringVar(&target, "target", "go", "go or kong")
-	case "test", "simulate":
-		if cmd == "simulate" {
-			flags.StringVar(&name, "case", "", "mock case name")
-		}
-	case "generate", "build", "serve":
-		if cmd == "generate" {
-			if len(args) == 0 {
-				return 2, errors.New(usage)
-			}
-			target, args = args[0], args[1:]
-		}
-		if cmd == "serve" {
-			flags.StringVar(&addr, "addr", "127.0.0.1:8080", "HTTP listen address")
-		} else {
-			flags.StringVar(&out, "out", "", "new output directory")
-		}
-		if cmd == "build" {
-			flags.StringVar(&platform, "platform", "", "GOOS/GOARCH")
-		}
-		if target == "go" {
-			flags.StringVar(&p.Module, "module", "", "Go module path")
-		}
-	default:
-		return 2, errors.New(usage)
-	}
-	if cmd == "test" || cmd == "simulate" || cmd == "build" || cmd == "serve" {
-		flags.Func("suite", "mock suite (repeatable)", func(v string) error { p.Suites = append(p.Suites, v); return nil })
-	}
-	for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		p.Flows = append(p.Flows, args[0])
-		args = args[1:]
-	}
-	flags.Func("flow", "additional flow", func(v string) error { p.Flows = append(p.Flows, v); return nil })
-	if err := flags.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
+	c := command{action: args[0], target: "go"}
+	if err := c.parseFlags(args[1:]); err != nil {
+		switch err {
+		case flag.ErrHelp:
 			return 0, nil
-		}
-		return 2, nil
-	}
-	if flags.NArg() != 0 {
-		return 2, errors.New(usage)
-	}
-	if target != "go" && target != "kong" {
-		return 4, errors.New("supported targets: go, kong")
-	}
-	if err := p.resolve(); err != nil {
-		return invalid(err, target)
-	}
-	if (cmd == "build" || cmd == "generate") && out == "" {
-		return 2, errors.New("--out is required")
-	}
-	if cmd == "simulate" && name == "" {
-		return 2, errors.New("--case is required")
-	}
-	if cmd == "serve" || cmd == "build" || cmd == "validate" {
-		if p.Module == "" {
-			p.Module = "example.org/boxer"
+		case errUsage:
+			return 2, err
+		default:
+			// FlagSet already printed the diagnostic and usage.
+			return 2, nil
 		}
 	}
-	if target == "go" && cmd == "generate" && p.Module == "" {
-		return 2, errors.New("--module is required")
+	if code, err := c.resolveArgs(); err != nil {
+		return code, err
 	}
-	if platform != "" && !platformPattern.MatchString(platform) {
-		return 2, errors.New("expected --platform GOOS/GOARCH")
-	}
-	e, err := read[composition.Environment](p.Env)
+	return c.execute()
+}
+
+func (c command) execute() (int, error) {
+	e, err := read[composition.Environment](c.project.Env)
 	if err != nil {
-		return invalid(err, target)
+		return invalid(err, c.target)
 	}
 	var flows []*flow
 	byName := map[string]*flow{}
-	mock := cmd == "simulate" || cmd == "test"
-	for _, file := range p.Flows {
+	mock := c.action == "simulate" || c.action == "test"
+	for _, file := range c.project.Flows {
 		f, err := read[composition.Flow](file)
 		if err != nil {
-			return invalid(err, target)
+			return invalid(err, c.target)
 		}
 		warnings, err := composition.ValidateWithWarnings(f, e, func(service, url string) bool { return e.Spec.Services[service].URL == url })
 		if err != nil {
-			return invalid(err, target)
+			return invalid(err, c.target)
 		}
 		for _, w := range warnings {
-			w.Target = target
+			w.Target = c.target
 			fmt.Fprintln(os.Stderr, w.Error())
 		}
 		if prev := byName[f.Metadata.Name]; prev != nil {
@@ -154,13 +99,13 @@ func run(args []string) (int, error) {
 		byName[f.Metadata.Name] = f
 		flows = append(flows, f)
 	}
-	if mock || ((cmd == "build" || cmd == "serve") && len(p.Suites) > 0) {
-		code, err := checkSuites(p.Suites, byName, e, name, cmd == "test")
+	if mock || ((c.action == "build" || c.action == "serve") && len(c.project.Suites) > 0) {
+		code, err := checkSuites(c.project.Suites, byName, e, c.caseName, c.action == "test")
 		if mock || err != nil {
 			return code, err
 		}
 	}
-	return deliver(cmd, target, p.Module, out, addr, platform, flows, e)
+	return deliver(c.action, c.target, c.project.Module, c.out, c.addr, c.platform, flows, e)
 }
 
 func checkSuites(files []string, flows map[string]*flow, e *environment, name string, report bool) (int, error) {
