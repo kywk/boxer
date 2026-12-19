@@ -42,14 +42,12 @@
   & .canvas {background:radial-gradient(var(--line) 1px, transparent 1.2px) 0 0/18px 18px}
   & .tools {padding:10px 16px; display:flex; gap:5px; align-items:center}
   & .tools small {margin-left:8px}
-  & .scroll {overflow:auto; flex:1; display:grid; place-items:center; min-height:350px}
-  & .diagram {position:relative; width:738px; height:344px}
+  & .scroll {overflow:auto; flex:1; min-height:300px; overscroll-behavior:contain}
+  & .diagram {position:relative; touch-action:none; cursor:grab; margin:auto}
   & path {stroke:var(--api); fill:none; stroke-width:2.5}
-  & .missing {stroke:var(--error); stroke-dasharray:6 6}
   & .node {position:absolute; background:var(--surface); border:1px solid var(--line); border-top:4px solid var(--api); border-radius:12px; width:200px; padding:10px 14px; box-shadow:0 5px 14px #12274110; display:grid; gap:4px}
-  & .call {left:20px}
-  & .transform {left:308px; top:98px; width:194px; border-top-color:var(--jq)}
-  & .result {left:566px; top:140px; width:150px; border-top-color:var(--ok)}
+  & .transform {border-top-color:var(--jq)}
+  & .result {border-top-color:var(--ok)}
   & .chosen {outline:2px solid var(--blue); outline-offset:3px}
   & .title {padding:2px 0; text-align:left; font-size:16px; border:0; color:var(--api)}
   & .transform .title {color:var(--jq)}
@@ -73,4 +71,49 @@
   .bx .event {grid-template-columns:72px 94px 1fr 50px; padding:6px; font-size:12px}
   .bx .compare {grid-template-columns:1fr}
   .bx header, .bx nav, .bx .strip {padding:8px; gap:6px}
+}
+.bx {
+  & .tools {flex-wrap:wrap;padding:10px 14px 6px}
+  & .tools button, & .tools select {padding:5px 9px}
+  & .hint {padding:2px 16px 10px}
+  & .editor .workspace {height:clamp(480px, 65dvh, 900px);flex:none}
+  & .diagram svg {pointer-events:none;position:absolute;overflow:visible}
+  & .diagram path {stroke:var(--muted);stroke-width:2;opacity:.65}
+  & .diagram .related {stroke:var(--blue);opacity:1}
+  & .diagram .control {stroke-dasharray:6 5}
+  & .diagram .node {width:210px;padding:8px 10px;gap:4px;cursor:auto;grid-template-columns:minmax(0,1fr)}
+  & .node.chosen {z-index:1}
+  & .node:has(.heading input:checked) {box-shadow:0 0 0 5px color-mix(in srgb,var(--blue) 22%,transparent)}
+  & .node .heading input {margin:0;cursor:pointer}
+  & .editor .trace {max-height:32dvh;overflow:auto}
+  & .editor .trace .strip {position:sticky;top:0;z-index:1}
+  & .heading {display:flex;align-items:center;justify-content:space-between;gap:5px}
+  & .node .heading button {padding:0 5px;height:26px}
+  & .node .title {cursor:move;flex:1;touch-action:none}
+  & .node button, & .node small, & .event b {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  & .node .target, & .node .port {height:30px;padding:4px 8px;border-radius:5px}
+  & .node .port {text-align:right;color:var(--api)}
+  & .editor aside {width:344px}
+  & .editor aside>select {display:block;width:100%;margin:8px 0 14px;font-size:16px}
+  & .inspector fieldset {border:none;padding:0;margin:0;min-width:0}
+  & .inspector input, & .inspector select {width:100%;margin-top:3px}
+  & .inspector label {font-size:12px;color:var(--muted)}
+  & .inspector input, & .inspector textarea {font:13px/1.5 ui-monospace,monospace;color:var(--text);padding:7px 9px}
+  & .inspector textarea {min-height:60px}
+  & .inspector form {display:grid;gap:5px;grid-template-columns:1fr 1.4fr}
+  & .inspector form button {grid-column:1/-1;color:var(--blue)}
+  & .inspector small {display:block;overflow-wrap:anywhere;margin-block:6px}
+  & .editor details {border-block:1px solid var(--line);padding-block:10px;margin-block:12px}
+  & .editor .tools details {padding:4px;margin:0;border:0}
+  & .editor summary {cursor:pointer;font-size:13px;color:var(--api)}
+  & .expanded {position:fixed;inset:0;z-index:10;background:var(--surface);padding:32px max(20px,15vw);overflow:auto}
+  & .expanded textarea[aria-label=jq] {min-height:40vh}
+  & .editor dialog {border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--text);width:min(440px,92vw);max-height:72vh}
+  & .editor dialog::backdrop {background:#10141c66}
+  & .editor dialog>button, & .editor dialog>input {width:100%;text-align:left;margin-top:6px}
+}
+@container (max-width:940px) {
+  .bx .editor .workspace {height:auto}
+  .bx .editor .canvas {flex:none;height:560px}
+  .bx .editor aside {width:100%}
 }

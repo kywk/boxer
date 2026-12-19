@@ -1,59 +1,137 @@
 <script setup lang="ts">
-import { shallowRef } from 'vue'
-import { fields, type Field, type NodeId } from './document'
+import { computed, shallowRef, useTemplateRef, nextTick, onMounted } from 'vue'
+import { output, library, type Graph, type Kind, type Point, type Step } from './document'
 
-defineProps<{ links: readonly Field[], locked: boolean, pinned: boolean, status: Partial<Record<NodeId,string>> }>()
-const selected = defineModel<NodeId>({ required: true })
-const emit = defineEmits<{ map: [field: Field, connected: boolean] }>()
-const zoom = shallowRef(100)
-const dragging = shallowRef<Field>()
-const warning = shallowRef('')
-function drop(event: DragEvent, target: Field) {
-  if (dragging.value !== target || event.dataTransfer?.getData('text/plain') !== target + '.body') {
-    warning.value = '來源不符，請對應同名欄位'
-    return
-  }
-  warning.value = ''
-  emit('map', target, true)
+const {graph,locked} = defineProps<{graph:Graph, marks?:string[], locked:boolean, pinned:boolean, status:Record<string,string>}>()
+const selected = defineModel<string>({required:true})
+const emit = defineEmits<{change:[text:string,id?:string], error:[message:string], commands:[],toggle:[id:string]}>()
+const scroll = useTemplateRef('scroll')
+const diagram = useTemplateRef('diagram')
+const zoom = shallowRef(1)
+const custom=shallowRef('')
+const pending = shallowRef('')
+const filter = shallowRef('全部')
+const moving = shallowRef<{id:string,p:Point}>()
+const folded = shallowRef(new Set<string>())
+const point = (id:string) => moving.value?.id===id ? moving.value.p : graph.positions.get(id)!
+const size = computed(() => ({
+  width: Math.max(360,...graph.nodes.map(n => point(n.id).x+250)),
+  height: Math.max(320,...graph.nodes.map(n => point(n.id).y+180+34*Object.keys(n.inputs ?? {}).length)),
+}))
+const visible = computed(() => graph.edges.filter(e => filter.value==='全部' ||
+  (filter.value==='相關' ? [e.from,e.to].includes(selected.value) : e.control ? filter.value==='控制':filter.value==='資料')))
+function curve(e:Graph['edges'][number]) {
+  const a=point(e.from), b=point(e.to)
+  const n=graph.nodes.find(n=>n.id===e.to)!
+  const row=Object.keys(n.inputs ?? {}).indexOf(e.key)
+  const x=a.x+210, y=a.y+(folded.value.has(e.from)?24:80)
+  const end=b.y+(folded.value.has(e.to)||e.control?24:114+row*34)
+  const d=Math.max(42,Math.abs(b.x-x)/2)
+  return `M${x} ${y} C${x+d} ${y} ${b.x-d} ${end} ${b.x} ${end}`
 }
+onMounted(()=>{if (scroll.value?.clientWidth) fit()})
+function fit() {
+  if (!scroll.value?.clientWidth) return
+  const el=scroll.value!
+  zoom.value=Math.min(1,el.clientWidth/size.value.width,el.clientHeight/size.value.height)
+  el.scrollTo(0,0)
+}
+function reveal(id:string) {
+  const p=point(id)
+  if (p) scroll.value?.scrollTo({left:(p.x-36)*zoom.value,top:(p.y-36)*zoom.value})
+}
+function drag(e:PointerEvent,id?:string) {
+  if (e.button || (id && locked)) return
+  const el=e.currentTarget as HTMLElement
+  const box=scroll.value!
+  const origin=id?point(id):{x:box.scrollLeft,y:box.scrollTop}
+  el.setPointerCapture(e.pointerId)
+  const snap=(v:number)=>Math.max(0,Math.round(v/16)*16)
+  el.onpointermove=event=>{
+    const dx=event.clientX-e.clientX, dy=event.clientY-e.clientY
+    if (!id) return box.scrollTo(origin.x-dx,origin.y-dy)
+    if (Math.abs(dx)+Math.abs(dy)>4) moving.value={id,p:{x:snap(origin.x+dx/zoom.value),y:snap(origin.y+dy/zoom.value)}}
+  }
+  el.onlostpointercapture=()=>{
+    if (id && moving.value && !locked) emit('change',graph.move(new Map([[id,moving.value.p]])))
+    moving.value=undefined
+    el.onpointermove=el.onlostpointercapture=null
+  }
+  el.onpointercancel=()=>moving.value=undefined
+}
+function connect(n:Step,key:string,ref=pending.value) {
+  if (locked) return
+  try {
+    const source = graph.nodes.find(s=>s.id===key)
+    const value=ref || (n.inputs?.[key]?null:source?output(source):'')
+    if (value==='') throw Error('請先選擇來源 Port')
+    emit('change',graph.map(n.id,key,value),n.id)
+  } catch (err) { emit('error',String(err)) }
+  pending.value=''
+}
+function choose(n:Step) {
+  const target=graph.nodes.find(t=>t.id===selected.value)
+  if (target && target.inputs?.[n.id]===null) connect(target,n.id,output(n))
+  else pending.value=pending.value===output(n)?'':output(n)
+}
+function add(kind:string,e?:DragEvent) {
+  if (locked || (e && !Object.hasOwn(library,kind))) return
+  const rect=diagram.value!.getBoundingClientRect()
+  const p=e?{x:Math.max(0,(e.clientX-rect.left)/zoom.value-100),y:Math.max(0,(e.clientY-rect.top)/zoom.value-20)}
+    :{x:32,y:graph.nodes.length?size.value.height:32}
+  let result
+  try { result=graph.add(kind,{x:Math.round(p.x),y:Math.round(p.y)}) } catch (error) { emit('error',String(error)); return }
+  emit('change',result.text,result.id)
+  nextTick(()=>reveal(result.id))
+}
+defineExpose({add,reveal,fit})
 </script>
 
 <template>
-  <div class="canvas">
+  <div class="canvas" @contextmenu.prevent="emit('commands')" @keydown.esc="pending=''">
     <div class="tools">
-      <button aria-label="縮小" @click="zoom = Math.max(40, zoom - 10)">−</button>
-      <button @click="zoom = 100">{{ zoom }}%</button>
-      <button aria-label="放大" @click="zoom = Math.min(160, zoom + 10)">＋</button>
-      <small role="status">{{ warning || '拖曳 .body 至同名輸入，或點選輸入切換對應' }}</small>
+      <button v-for="(_,kind) in library" :key="kind" :disabled="locked" :draggable="!locked"
+        @dragstart="$event.dataTransfer?.setData('boxer/kind',kind)" @click="add(kind)">＋ {{ kind==='call'?'HTTP':kind }}</button>
+      <details class="custom">
+        <summary>其他類型</summary>
+        <form @submit.prevent="add(custom.trim())">
+          <input v-model="custom" required aria-label="節點類型" placeholder="type">
+          <button :disabled="locked">新增</button>
+        </form>
+      </details>
+      <span class="fill"/>
+      <button aria-label="縮小" @click="zoom=Math.max(.2,zoom-.1)">−</button>
+      <button @click="zoom=1">{{ Math.round(zoom*100) }}%</button>
+      <button aria-label="放大" @click="zoom=Math.min(2,zoom+.1)">＋</button>
+      <button @click="fit">全圖</button>
+      <select aria-label="連線篩選" v-model="filter"><option v-for="f in ['全部','資料','控制','相關']">{{ f }}</option></select>
     </div>
-    <div class="scroll">
-      <div class="diagram" :style="{ zoom: zoom / 100 }">
-        <svg width="738" height="344" aria-hidden="true">
-          <path v-for="(field, i) in fields" :key="field" :class="{ missing: !links.includes(field) }"
-            :d="'M220 ' + (108 + i*174) + ' C275 ' + (108 + i*174) + ' 250 ' + (162+i*40) + ' 308 ' + (162+i*40)" />
-          <path d="M502 177 H566" />
+    <small class="hint" role="status">{{ pending ? pending+' → 選取輸入或按 Esc 取消' : '拖曳標題移動 · 拖曳或點選 Port 連線 · 拖曳空白處平移' }}</small>
+    <div class="scroll" ref="scroll" @dragover.prevent @drop.prevent="add($event.dataTransfer?.getData('boxer/kind') as Kind,$event)">
+      <div class="diagram" ref="diagram" :style="{zoom,width:size.width+'px',height:size.height+'px'}" @pointerdown.self="drag($event)">
+        <svg :width="size.width" :height="size.height" aria-hidden="true">
+          <path v-for="e in visible" :key="JSON.stringify(e)" :class="{control:e.control,related:e.to===selected||e.from===selected}" :d="curve(e)"/>
         </svg>
-        <article v-for="(field, i) in fields" :key="field" class="node call"
-          :class="{ chosen: selected === field }" :style="{ top: (20 + i*174) + 'px' }">
-          <button class="title" @click="selected = field">↗　{{ field }} <small>{{ i ? '保單' : '客戶' }}</small></button>
-          <small>GET · {{ i ? 'policy-api' : 'customer-api' }}</small>
-          <button class="port" :disabled="locked" :draggable="!locked"
-            @dragstart="dragging = field; $event.dataTransfer?.setData('text/plain', field + '.body')"
-            @dragend="dragging = undefined" @click="emit('map', field, true)">⠿ {{ field }}.body ●</button>
-          <small>{{ !i && pinned ? '⚑ Pin · 合成資料' : status[field] || '待執行' }}</small>
-        </article>
-        <article class="node transform" :class="{ chosen: selected === 'compose' }">
-          <button class="title" @click="selected = 'compose'">ƒ　compose <small>jq</small></button>
-          <button v-for="field in fields" :key="field" class="target" :disabled="locked"
-            :class="{ hover: dragging === field, bad: !links.includes(field) }"
-            @dragover.prevent @drop.prevent="drop($event, field)" @click="emit('map', field, !links.includes(field))">
-            {{ links.includes(field) ? '●' : '＋' }} {{ field }} {{ links.includes(field) ? '✓' : '待對應' }}
-          </button>
-          <small>{{ status.compose || 'single' }}</small>
-        </article>
-        <article class="node result" :class="{ chosen: selected === 'result' }">
-          <button class="title" @click="selected = 'result'">⇥　result</button>
-          <small>{{ status.result || '200 · JSON' }}</small>
+        <article v-for="n in graph.nodes" :key="n.id" class="node"
+          :class="{chosen:selected===n.id,transform:n.type==='jq',result:n.type==='response'}"
+          :style="{left:point(n.id).x+'px',top:point(n.id).y+'px'}">
+          <div class="heading">
+            <input v-if="marks" type="checkbox" :aria-label="'多選 '+n.id" :checked="marks.includes(n.id)" @change="emit('toggle',n.id)">
+            <button class="title" :title="n.id" @pointerdown="drag($event,n.id)" @click="selected=n.id">{{ n.id }}</button>
+            <button :aria-label="'折疊 '+n.id" @click="folded=new Set(folded.has(n.id)?[...folded].filter(id=>id!==n.id):[...folded,n.id])">{{ folded.has(n.id)?'＋':'−' }}</button>
+          </div>
+          <template v-if="!folded.has(n.id)">
+            <small>{{ n.method || n.type }} · {{ n.service || n.status || n.path || 'JSON' }}</small>
+            <button class="port" :disabled="locked" :draggable="!locked" :aria-pressed="pending===output(n)"
+              @dragstart="pending=output(n); $event.dataTransfer?.setData('text/plain',pending)" @dragend="pending=''" @click="choose(n)">⠿ {{ output(n) }} ●</button>
+            <button v-for="(ref,key) in n.inputs" :key="key" class="target" :disabled="locked" :title="String(ref??'待對應')"
+              :class="{hover:pending && !pending.startsWith(n.id+'.') && pending!==n.id,bad:!ref}"
+              @dragover.prevent @drop.prevent.stop="connect(n,String(key),$event.dataTransfer?.getData('text/plain'))"
+              @click="connect(n,String(key))">{{ ref?'●':'＋' }} {{ key }} · {{ ref || '待對應' }}</button>
+            <button v-if="pending && pending!==output(n)" class="target" :disabled="locked"
+              @dragover.prevent @drop.prevent.stop="connect(n,pending.split('.')[0])" @click="connect(n,pending.split('.')[0])">＋ 新輸入</button>
+            <small>{{ pinned && n===graph.nodes.find(s=>s.type==='call')?'⚑ Pin · 合成資料':status[n.id] || '待執行' }}</small>
+          </template>
         </article>
       </div>
     </div>

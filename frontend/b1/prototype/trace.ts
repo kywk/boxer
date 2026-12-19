@@ -1,17 +1,26 @@
-import type { NodeId } from './document'
+import type { Graph } from './document'
 
-export function simulate(pin: boolean, retry: boolean) {
-  function event(node: NodeId, label: string, start: number, duration: number, failed = false) {
-    return { node, label, start, duration, failed }
+export function simulate(graph:Graph,pin:boolean,retry:boolean) {
+  const calls=graph.nodes.filter(n=>n.type==='call')
+  const end=new Map<string,number>()
+  const rows:{node:string,label:string,start:number,duration:number,failed:boolean}[]=[]
+  for (const n of graph.order) {
+    const deps=graph.edges.filter(e=>e.to===n.id)
+    if (deps.some(e=>!end.has(e.from))) continue
+    let start=Math.max(0,...deps.map(e=>end.get(e.from)!))
+    function event(label:string,duration:number,failed=false) {
+      rows.push({node:n.id,label,start,duration,failed})
+      start+=duration
+    }
+    if (n===calls[1]) {
+      event('✕ 503 #1',60,true)
+      if (!retry) continue
+      event('等待',100)
+      event('✓ 200 #2',80)
+    } else if (pin && n===calls[0]) event('Pin · 0 次呼叫',0)
+    else if (n.type==='call') event('✓ 200',85)
+    else event('✓ '+(n.status??n.type),n.type==='jq'?9:3)
+    end.set(n.id,start)
   }
-  return [
-    event('customer', pin ? 'Pin · 0 次呼叫' : '✓ 200', 0, pin ? 0 : 85),
-    event('policies', '✕ 503 #1', 0, 60, true),
-    ...(retry ? [
-      event('policies', '等待', 60, 100),
-      event('policies', '✓ 200 #2', 160, 80),
-      event('compose', '✓ jq', 240, 9),
-      event('result', '✓ 200', 249, 3),
-    ] : []),
-  ]
+  return rows.sort((a,b)=>a.start-b.start)
 }

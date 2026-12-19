@@ -1,15 +1,13 @@
 <script setup lang="ts">
-import { shallowRef } from 'vue'
+import { computed, shallowRef } from 'vue'
 import Flow from './Flow.vue'
-import { fields, type Field, type NodeId } from './document'
-
-const selected = shallowRef<NodeId>('compose')
-const links = shallowRef<readonly Field[]>(fields)
-const drawer = shallowRef(false)
-const tab = shallowRef('JSON')
-function change(field: Field, on: boolean) {
-  links.value = fields.filter(f => f === field ? on : links.value.includes(f))
-}
+import { inspect } from './document'
+import sample from './example.yaml?raw'
+const source=shallowRef(sample)
+const graph=computed(()=>inspect(source.value).graph!)
+const selected=shallowRef(graph.value.nodes[0].id)
+const drawer=shallowRef(false)
+const tab=shallowRef('JSON')
 </script>
 
 <template>
@@ -22,15 +20,15 @@ function change(field: Field, on: boolean) {
       <button disabled>停用</button>
       <input placeholder="按 Tab 檢查焦點" aria-label="焦點示範">
       <input readonly value="唯讀" aria-label="唯讀示範">
-      <select v-model="selected" aria-label="節點"><option v-for="id in [...fields,'compose','result']" :key="id">{{ id }}</option></select>
+      <select v-model="selected" aria-label="節點"><option v-for="id in graph.nodes.map(n=>n.id)" :key="id">{{ id }}</option></select>
       <strong class="bad">✕ 503</strong><strong class="good">✓ 200</strong>
     </nav>
     <div class="workspace">
-      <Flow v-model="selected" :links="links" :locked="false" :pinned="true" :status="{policies:'503 · 重試'}" @map="change" />
+      <Flow v-model="selected" :graph="graph" :locked="false" :pinned="true" :status="{[selected]:'503 · 重試'}" @change="source=$event" />
       <aside v-if="drawer"><button @click="drawer = false">關閉</button><h2>{{ selected }}</h2></aside>
     </div>
     <div class="tabs"><button v-for="id in ['JSON','YAML']" :key="id" :aria-pressed="tab === id" @click="tab = id">{{ id }}</button></div>
-    <pre v-if="tab === 'JSON'">{{ JSON.stringify({ selected, links }, null, 2) }}</pre>
-    <textarea v-else aria-label="範例編輯區" rows="5" value="kind: Composition" />
+    <pre v-if="tab === 'JSON'">{{ JSON.stringify({ selected, links:graph.edges }, null, 2) }}</pre>
+    <textarea v-else aria-label="範例編輯區" rows="5" :value="source" readonly />
   </section>
 </template>
