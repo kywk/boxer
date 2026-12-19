@@ -1,10 +1,12 @@
 const assert = require('node:assert/strict')
 const { once } = require('node:events')
-const { existsSync, readFileSync, readdirSync } = require('node:fs')
+const { existsSync, mkdtempSync, readFileSync, readdirSync } = require('node:fs')
 const { createServer } = require('node:http')
 const path = require('node:path')
 const { chromium } = require('playwright-core')
 
+const screenshots = mkdtempSync(path.join(require('node:os').tmpdir(), 'boxer-b4-'))
+console.log('截圖目錄', screenshots)
 const root = path.resolve(__dirname, '../../..')
 const frontend = path.join(root, 'frontend/b1')
 const dist = path.join(frontend, 'dist')
@@ -39,7 +41,7 @@ function fixtureServer() {
     }
   }
   for (const [url, file] of [...files]) files.set('/bundle/editor' + url, file)
-  for (const file of ['host.js', 'protocol.js']) asset('/bundle/' + file, path.join(root, 'frontend/manager-integration', file))
+  for (const file of ['host.js', 'protocol.js', 'graph.js']) asset('/bundle/' + file, path.join(root, 'frontend/manager-integration', file))
   for (const instance of instances) {
     files.set(instance.page, {
       type: types['.html'],
@@ -80,7 +82,7 @@ async function verifySuite(page) {
   await button(page, '▶ Run TestSuite').click()
   assert.equal(await lab(page).getByLabel('案例').inputValue(), 'active-only')
   const result = await completed(lab(page))
-  await page.screenshot({ path: '/tmp/boxer-b4.png', fullPage: true })
+  await page.screenshot({ path: path.join(screenshots, 'boxer-b4.png'), fullPage: true })
   const errors = await result.getByRole('alert').allTextContents()
   assert.deepEqual(errors, [])
   const reply = JSON.parse(await result.locator('pre').innerText())
@@ -147,7 +149,7 @@ async function verifyYaml(page) {
       await button(dialog, 'Run TestSuite').click()
       const result = await completed(dialog)
       bypass = `環境與測資仍可執行；WASM ${wasmLoads(requests.slice(start))} 次；${(await result.getByRole('alert').allTextContents()).join(' ')}`
-      await page.screenshot({ path: '/tmp/boxer-b4-yaml-bypass.png', fullPage: true })
+      await page.screenshot({ path: path.join(screenshots, 'boxer-b4-yaml-bypass.png'), fullPage: true })
     }
     await button(dialog, '關閉').click()
   }
@@ -172,7 +174,8 @@ async function verifyManager(page) {
   await frame.getByText('Sandbox · 已存本機', { exact: true }).waitFor()
   await button(frame, '預覽差異').click()
   assert.deepEqual(await frame.locator('.compare pre').allTextContents(), ['線上版本\n200', '草稿\n201'])
-  await frame.getByText('API 未授權條件寫入，請匯出草稿。', { exact: true }).waitFor()
+  await frame.getByText('此實例僅支援預覽與匯出草稿。', { exact: true }).waitFor()
+  assert.equal(await button(frame, '儲存至此實例…').count(), 0)
   await button(frame, '返回原實例').click()
   await page.locator('iframe[title="Boxer Editor"]').waitFor({ state: 'detached' })
 
@@ -261,7 +264,7 @@ async function main() {
       } catch (error) {
         failures++
         console.error(`FAIL ${name}`, error.message, problems)
-        await page.screenshot({ path: `/tmp/boxer-b4-${id}-fail.png`, fullPage: true, timeout: 3000 }).catch(() => {})
+        await page.screenshot({ path: path.join(screenshots, `boxer-b4-${id}-fail.png`), fullPage: true, timeout: 3000 }).catch(() => {})
       } finally {
         await context.close()
         const rows = requests.slice(start)
