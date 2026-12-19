@@ -36,4 +36,8 @@ go run ./cmd/boxer-jq-config export < delegation.yaml
 
 ## 驗證範圍
 
-儲存庫根目錄執行 `sh kong/tests/boxer-jq/run.sh` 可重跑既有社群測試。此次在 Gateway 3.10.0.0 上測試 boxer-jq 0.1.0，雙向案例得到 `{"trace":["req","res"]}`。該腳本使用既有測試設定，未串接本命令輸出。企業 jq、共存與 workflow 排序均未實機驗證。Go 測試中的企業選擇只使用合成資料。
+在儲存庫根目錄執行 `sh kong/tests/boxer-jq/run.sh`。主機需有 Go、contracts 模組相依套件、Docker 及本機映像檔 `kong/kong-gateway:3.10.0.0`。
+
+腳本以[雙向委派範例](../kong/tests/boxer-jq/delegation.yaml)執行 `boxer-jq-config export`，將完整 YAML 外掛物件送入無外部網路的容器，直接放進 `dual` 路由的 `plugins` 陣列。測試送出 `{"trace":[]}`，確認上游只收到一次請求，本文為 `{"trace":["req"]}`，且用戶端收到 `{"trace":["req","res"]}`，驗證 boxer-jq 0.1.0 在請求與回應階段各執行一次。
+
+企業 jq、共存與 workflow 排序均未實機驗證。Go 測試中的企業選擇只使用合成資料。

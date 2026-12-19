@@ -1,0 +1,15 @@
+environment:
+  target: boxer-jq
+  version: 0.1.0
+  installed: {boxer-jq: 0.1.0}
+  existing: []
+  capabilities:
+    boxer-jq:
+      version: 0.1.0
+      verified_bodies: [request, response]
+      fields: [request_jq_program, response_jq_program, request_if_media_type,
+               response_if_media_type, response_if_status_code,
+               request_jq_program_options, response_jq_program_options]
+config:
+  request_jq_program: '.trace += ["req"]'
+  response_jq_program: '.trace += ["res"]'
