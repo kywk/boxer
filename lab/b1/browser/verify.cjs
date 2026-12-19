@@ -79,11 +79,27 @@ async function completed(dialog) {
 
 async function verifySuite(page) {
   const start = requests.length
-  await button(page, '▶ Run TestSuite').click()
+  const directory = process.argv[3]
+  if (directory) {
+    const source = file => readFileSync(path.join(directory, file), 'utf8')
+    await button(page, 'Split').click()
+    await yaml(page).fill(source('composition.yaml'))
+    await button(page, '環境與測資').click()
+    for (const file of ['environment.yaml', 'tests.yaml']) {
+      await lab(page).getByLabel(file).fill(source(file))
+    }
+    await button(lab(page), 'Run TestSuite').click()
+  } else {
+    await button(page, '▶ Run TestSuite').click()
+  }
   assert.equal(await lab(page).getByLabel('案例').inputValue(), 'active-only')
   const result = await completed(lab(page))
   await page.screenshot({ path: path.join(screenshots, 'boxer-b4.png'), fullPage: true })
   const errors = await result.getByRole('alert').allTextContents()
+  if (directory) {
+    const output = await result.locator('pre:not([role="alert"])').allTextContents()
+    console.log('C001_RESULT', JSON.stringify({ response: output.length ? JSON.parse(output[0]) : null, errors }))
+  }
   assert.deepEqual(errors, [])
   const reply = JSON.parse(await result.locator('pre').innerText())
   assert.deepEqual(reply, {
