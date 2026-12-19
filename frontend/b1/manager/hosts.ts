@@ -5,6 +5,7 @@ export interface Host {
   name: string
   source?: string
   writable: boolean
+  session?: { text: string, update: (text: string) => void }
   theme?: 'light' | 'dark'
 }
 

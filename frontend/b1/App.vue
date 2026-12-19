@@ -4,7 +4,9 @@ import { hosts } from './manager/hosts'
 import { drafts } from './manager/drafts'
 import Editor from './prototype/Editor.vue'
 import Gallery from './prototype/Gallery.vue'
+import Manager from './manager/Manager.vue'
 
+const inManager = window !== parent || new URL(location.href).searchParams.has('instanceId')
 const host = shallowRef(hosts[0]!)
 const mode = shallowRef('full')
 const theme = shallowRef('auto')
@@ -23,6 +25,8 @@ function back() {
 
 <template>
   <main class="bx" :data-theme="theme === 'auto' ? host.theme ?? (dark ? 'dark' : 'light') : theme">
+    <Manager v-if="inManager" />
+    <template v-else>
     <header>
       <strong class="brand">◈ Boxer</strong>
       <select v-model="host" aria-label="開啟來源" @change="gallery = false; back()">
@@ -56,5 +60,6 @@ function back() {
       </section>
       <Editor v-else-if="host.source" :key="host.id" :host="host" />
     </div>
+    </template>
   </main>
 </template>
