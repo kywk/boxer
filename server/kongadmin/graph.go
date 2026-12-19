@@ -126,24 +126,10 @@ func (g Graph) Apply(ctx context.Context) (Result, error) {
 	want := g.target()
 	first := g.RouteID == ""
 	if first {
-		stage := want
-		stage.Paths = []string{isolated}
-		var created route
-		if err = a.call(ctx, "POST", "/routes", stage, &created); err != nil {
+		g.RouteID, err = g.stageRoute(ctx, a, want)
+		out.RouteID = g.RouteID
+		if err != nil {
 			return out, err
-		}
-		if !identifier.MatchString(created.ID) {
-			return out, errAdmin
-		}
-		g.RouteID = created.ID
-		out.RouteID = created.ID
-		r, e := a.inspect(ctx, g.Input, want, g.RouteID)
-		if e != nil || r.Paths[0] != isolated {
-			return out, ErrDrift
-		}
-		ps, e := list[plugin](ctx, a, "/routes/"+g.RouteID+"/plugins")
-		if e != nil || len(ps) != 0 {
-			return out, ErrDrift
 		}
 	}
 	method, path := "POST", "/routes/"+g.RouteID+"/plugins"
@@ -163,17 +149,10 @@ func (g Graph) Apply(ctx context.Context) (Result, error) {
 		g.PluginID = saved.ID
 		out.PluginID = saved.ID
 	}
-	if first || g.Restore {
+	activate := first || g.Restore
+	if activate {
 		g.Restore = false
-		first = true
-		if err = g.binding(ctx, a, g.Config); err != nil {
-			return out, err
-		}
-		r, e := a.inspect(ctx, g.Input, want, g.RouteID)
-		if e != nil || r.Paths[0] != isolated {
-			return out, ErrDrift
-		}
-		if err = a.call(ctx, "PATCH", "/routes/"+g.RouteID, map[string]any{"paths": want.Paths}, &r); err != nil {
+		if err = g.activateRoute(ctx, a, want); err != nil {
 			return out, err
 		}
 	}
@@ -182,9 +161,75 @@ func (g Graph) Apply(ctx context.Context) (Result, error) {
 	if err = g.check(ctx, a); err != nil {
 		return out, err
 	}
-	healthy := true
 	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	healthy := g.probeNodes(probe, a)
+	if err = g.check(ctx, a); err != nil {
+		return out, err
+	}
+	if healthy {
+		out.Status = "CP_ACCEPTED"
+		return out, nil
+	}
+	// Compensate only while the exact candidate still owns this route.
+	if activate {
+		if err = g.isolateRoute(ctx, a, want); err != nil {
+			return out, err
+		}
+		out.Status = "ISOLATED"
+	} else {
+		body["config"] = previous
+		if err = a.call(ctx, method, path, body, &saved); err != nil {
+			return out, err
+		}
+		g.Previous = previous
+		if err = g.check(ctx, a); err != nil {
+			return out, err
+		}
+		out.Status = "COMPENSATED"
+	}
+	return out, nil
+}
+
+// Keep the created ID even if subsequent inspection detects drift.
+func (g Graph) stageRoute(ctx context.Context, a admin, want route) (string, error) {
+	stage := want
+	stage.Paths = []string{isolated}
+	var created route
+	if err := a.call(ctx, "POST", "/routes", stage, &created); err != nil {
+		return "", err
+	}
+	if !identifier.MatchString(created.ID) {
+		return "", errAdmin
+	}
+	g.RouteID = created.ID
+	r, e := a.inspect(ctx, g.Input, want, g.RouteID)
+	if e != nil || r.Paths[0] != isolated {
+		return created.ID, ErrDrift
+	}
+	ps, e := list[plugin](ctx, a, "/routes/"+created.ID+"/plugins")
+	if e != nil || len(ps) != 0 {
+		return created.ID, ErrDrift
+	}
+	return created.ID, nil
+}
+
+func (g Graph) activateRoute(ctx context.Context, a admin, want route) error {
+	if err := g.binding(ctx, a, g.Config); err != nil {
+		return err
+	}
+	r, e := a.inspect(ctx, g.Input, want, g.RouteID)
+	if e != nil || r.Paths[0] != isolated {
+		return ErrDrift
+	}
+	if err := a.call(ctx, "PATCH", "/routes/"+g.RouteID, map[string]any{"paths": want.Paths}, &r); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (g Graph) probeNodes(probe context.Context, a admin) bool {
+	healthy := true
 	for i, root := range strings.Split(os.Getenv("BOXER_KONG_PROBES"), ",") {
 		n := Observation{Node: i + 1, ObservedAt: time.Now().UTC(), Status: "UNKNOWN"}
 		req, e := http.NewRequestWithContext(probe, "GET", root+strings.Replace(g.Path, "{id}", "C001", 1), nil)
@@ -204,36 +249,19 @@ func (g Graph) Apply(ctx context.Context) (Result, error) {
 			*g.Evidence = append(*g.Evidence, n)
 		}
 	}
-	if err = g.check(ctx, a); err != nil {
-		return out, err
+	return healthy
+}
+
+func (g Graph) isolateRoute(ctx context.Context, a admin, want route) error {
+	var updated route
+	if err := a.call(ctx, "PATCH", "/routes/"+g.RouteID, map[string]any{"paths": []string{isolated}}, &updated); err != nil {
+		return err
 	}
-	if healthy {
-		out.Status = "CP_ACCEPTED"
-		return out, nil
+	r, e := a.inspect(ctx, g.Input, want, g.RouteID)
+	if e != nil || r.Paths[0] != isolated {
+		return ErrDrift
 	}
-	// Compensate only while the exact candidate still owns this route.
-	if first {
-		var updated route
-		if err = a.call(ctx, "PATCH", "/routes/"+g.RouteID, map[string]any{"paths": []string{isolated}}, &updated); err != nil {
-			return out, err
-		}
-		r, e := a.inspect(ctx, g.Input, want, g.RouteID)
-		if e != nil || r.Paths[0] != isolated {
-			return out, ErrDrift
-		}
-		out.Status = "ISOLATED"
-	} else {
-		body["config"] = previous
-		if err = a.call(ctx, method, path, body, &saved); err != nil {
-			return out, err
-		}
-		g.Previous = previous
-		if err = g.check(ctx, a); err != nil {
-			return out, err
-		}
-		out.Status = "COMPENSATED"
-	}
-	return out, nil
+	return nil
 }
 
 func (g Graph) RouteName() string { return g.target().Name }

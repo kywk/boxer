@@ -58,22 +58,10 @@ local function record(src)
   return dst
 end
 
-local function compile(c)
-  local proxy = c.mode=="proxy"
-  assert(proxy or c.mode=="aggregate")
-  assert(not c.plan and not c.plan_hash)
-  local plan = {
-    targets=targets(c.services), path=c.path, upstream=c.upstream,
-    method=c.method or (not proxy and "GET"),
-    timeout=limit(c.timeoutMs,10000,3000)/1000,
-    width=limit(c.maxConcurrent,10,2), nodes={},
-  }
-  assert(proxy and plan.targets[c.upstream] and methods[plan.method]
-    or not proxy and not c.upstream and plan.method=="GET")
-  local params = parameters(c.path)
+local function indexNodes(nodes, plan, proxy)
   local index = {}
-  assert(#c.nodes>=1 and #c.nodes<=50)
-  for _,src in ipairs(c.nodes) do
+  assert(#nodes>=1 and #nodes<=50)
+  for _,src in ipairs(nodes) do
     local n = record(src)
     assert(identifier(n.id) and not reserved[n.id] and not index[n.id] and fields[n.type])
     for k in pairs(n) do
@@ -117,7 +105,11 @@ local function compile(c)
     plan.nodes[#plan.nodes+1] = n
   end
   assert(plan.response)
-  for _,n in ipairs(plan.nodes) do
+  return index
+end
+
+local function bindDependencies(nodes, index, params, proxy)
+  for _,n in ipairs(nodes) do
     local function edge(ref, control)
       if not control then
         if ref=="request.body" or params[ref:match("^request%.path%.(%a[%w_]*)$")] then return end
@@ -136,7 +128,9 @@ local function compile(c)
     for _,ref in pairs(n.inputs) do edge(ref,false) end
     for _,ref in ipairs(n.after or {}) do edge(ref,true) end
   end
+end
 
+local function assignPhases(plan, proxy, maxCalls)
   -- Validate even unreachable subgraphs. Only schedule the two roots' closures.
   local calls = proxy and 1 or 0
   local function visit(n, phase)
@@ -151,8 +145,26 @@ local function compile(c)
   if plan.before then visit(plan.before,"before") end
   visit(plan.response,"after")
   for _,n in ipairs(plan.nodes) do visit(n,"unused") end
-  plan.maxCalls = limit(c.maxCalls,30,30)
+  plan.maxCalls = limit(maxCalls,30,30)
   assert(calls<=plan.maxCalls)
+end
+
+local function compile(c)
+  local proxy = c.mode=="proxy"
+  assert(proxy or c.mode=="aggregate")
+  assert(not c.plan and not c.plan_hash)
+  local plan = {
+    targets=targets(c.services), path=c.path, upstream=c.upstream,
+    method=c.method or (not proxy and "GET"),
+    timeout=limit(c.timeoutMs,10000,3000)/1000,
+    width=limit(c.maxConcurrent,10,2), nodes={},
+  }
+  assert(proxy and plan.targets[c.upstream] and methods[plan.method]
+    or not proxy and not c.upstream and plan.method=="GET")
+  local params = parameters(c.path)
+  local index = indexNodes(c.nodes, plan, proxy)
+  bindDependencies(plan.nodes, index, params, proxy)
+  assignPhases(plan, proxy, c.maxCalls)
   return plan
 end
 

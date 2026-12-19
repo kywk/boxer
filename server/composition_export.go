@@ -111,84 +111,54 @@ type exportRequest struct {
 	Environment string `json:"environmentVersion"`
 }
 
+type compositionPublication struct {
+	preview        bool
+	req            exportRequest
+	key, previewID string
+
+	raw                        string
+	version                    int64
+	job                        deployment
+	previousHash, expectedHash string
+
+	managed           bool
+	environment, hash string
+	artifact          json.RawMessage
+	graph             kongadmin.Graph
+	config            any
+	affected          object
+}
+
 func (s *server) compositionPublish(w http.ResponseWriter, r request) error {
-	preview := strings.HasSuffix(r.Pattern, "/validate")
-	var req exportRequest
-	var submit struct{ PreviewID string }
-	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if preview {
-		if err := r.decode(&req); err != nil {
-			return err
-		}
-		if req.Target != exportTarget && !(req.Target == managedTarget && managedEnabled()) {
-			return invalid("target")
-		}
-		if (req.Draft == nil) == (req.Source == nil) {
-			return invalid("draftVersion")
-		}
-	} else {
-		if err := r.decode(&submit); err != nil {
-			return err
-		}
-		if !uuid.MatchString(submit.PreviewID) || key == "" || len(key) > 200 {
-			return fail(400)
-		}
+	var p compositionPublication
+	if err := p.decode(r); err != nil {
+		return err
 	}
-	key = contracts.PlanHash(key)
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var raw string
-	var version int64
-	if err = tx.QueryRow("SELECT yaml,version FROM composition_flows WHERE workspace=$1 AND id=$2 FOR UPDATE", r.workspace, r.flow).Scan(&raw, &version); err != nil {
+	if err := p.lockFlow(tx, r); err != nil {
 		return err
 	}
-	job := deployment{Flow: r.flow, Status: "EXPORTED"}
-	var previousHash string
-	if err = tx.QueryRow(`SELECT coalesce(revision,0)+1,coalesce(hash,'') FROM (VALUES(1)) seed
- LEFT JOIN (SELECT revision,hash FROM composition_exports WHERE workspace=$1 AND flow=$2 ORDER BY revision DESC LIMIT 1) latest ON true`, r.workspace, r.flow).Scan(&job.Revision, &previousHash); err != nil {
-		return err
-	}
-	var expectedHash string
-	if !preview {
-		var prior string
-		err = tx.QueryRow(`SELECT id,revision,preview,status FROM composition_exports WHERE workspace=$1 AND flow=$2 AND actor=$3 AND idem=$4`, r.workspace, r.flow, r.actor, key).Scan(&job.ID, &job.Revision, &prior, &job.Status)
-		if err == nil {
-			if prior != submit.PreviewID {
-				return fail(409)
-			}
-			return exported(w, r, job)
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		err = tx.QueryRow(`SELECT source,environment,hash,target FROM composition_previews WHERE workspace=$1 AND flow=$2 AND id=$3 AND version=$4 AND revision=$5 AND expires_at>clock_timestamp()`, r.workspace, r.flow, submit.PreviewID, version, job.Revision).Scan(&req.Source, &req.Environment, &expectedHash, &req.Target)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fail(409)
-		}
+	if !p.preview {
+		replay, err := p.findExport(tx, r)
 		if err != nil {
 			return err
 		}
-	}
-	managed := req.Target == managedTarget
-	if req.Target != exportTarget && (!managed || !managedEnabled()) {
-		return invalid("target")
-	}
-	if req.Draft != nil && *req.Draft != version {
-		return fail(409)
-	}
-	if req.Source != nil {
-		if err = tx.QueryRow("SELECT yaml FROM composition_exports WHERE workspace=$1 AND flow=$2 AND revision=$3", r.workspace, r.flow, *req.Source).Scan(&raw); err != nil {
-			return err
+		if replay {
+			return exported(w, r, p.job)
 		}
 	}
-	f, err := composition.Parse[composition.Flow]("composition.yaml", []byte(raw))
+	if err := p.loadSource(tx, r); err != nil {
+		return err
+	}
+	f, err := composition.Parse[composition.Flow]("composition.yaml", []byte(p.raw))
 	if err != nil {
 		return compositionInvalid(w, err)
 	}
-	env, environment, err := s.compositionEnvironment(tx, r.workspace, f)
+	env, environmentVersion, err := s.compositionEnvironment(tx, r.workspace, f)
 	if err != nil {
 		var d *composition.Diagnostic
 		if errors.As(err, &d) {
@@ -196,84 +166,177 @@ func (s *server) compositionPublish(w http.ResponseWriter, r request) error {
 		}
 		return err
 	}
-	if req.Environment != "" && req.Environment != environment {
+	p.environment = environmentVersion
+	if p.req.Environment != "" && p.req.Environment != p.environment {
 		return fail(409)
 	}
-	artifact, err := renderExport(f, env)
+	p.artifact, err = renderExport(f, env)
 	if err != nil {
 		return err
 	}
-	hash := contracts.PlanHash(string(artifact))
-	var graph kongadmin.Graph
-	var config any
-	affected := object{"route": f.Metadata.Name, "path": f.Spec.Endpoint.Path, "method": f.Spec.Endpoint.Method, "plugin": "boxer"}
-	if !preview {
-		if err = authorizeComposition(tx, r); err != nil {
+	if err := p.checkPlan(tx, r, f, env); err != nil {
+		return err
+	}
+	if p.preview {
+		return p.savePreview(w, tx, r)
+	}
+	if err := p.insertExport(tx, r); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if p.managed {
+		if err = s.applyGraph(r, &p.job, p.graph, p.environment); err != nil {
 			return err
 		}
 	}
-	if managed {
-		graph, err = managedGraph(tx, r, f, env, artifact, &previousHash)
+	return exported(w, r, p.job)
+}
+
+func (p *compositionPublication) decode(r request) error {
+	p.preview = strings.HasSuffix(r.Pattern, "/validate")
+	var submit struct{ PreviewID string }
+	p.key = strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if p.preview {
+		if err := r.decode(&p.req); err != nil {
+			return err
+		}
+		if p.req.Target != exportTarget && !(p.req.Target == managedTarget && managedEnabled()) {
+			return invalid("target")
+		}
+		if (p.req.Draft == nil) == (p.req.Source == nil) {
+			return invalid("draftVersion")
+		}
+	} else {
+		if err := r.decode(&submit); err != nil {
+			return err
+		}
+		if !uuid.MatchString(submit.PreviewID) || p.key == "" || len(p.key) > 200 {
+			return fail(400)
+		}
+		p.previewID = submit.PreviewID
+	}
+	p.key = contracts.PlanHash(p.key)
+	return nil
+}
+
+func (p *compositionPublication) lockFlow(tx *sql.Tx, r request) error {
+	if err := tx.QueryRow("SELECT yaml,version FROM composition_flows WHERE workspace=$1 AND id=$2 FOR UPDATE", r.workspace, r.flow).Scan(&p.raw, &p.version); err != nil {
+		return err
+	}
+	p.job = deployment{Flow: r.flow, Status: "EXPORTED"}
+	if err := tx.QueryRow(`SELECT coalesce(revision,0)+1,coalesce(hash,'') FROM (VALUES(1)) seed
+ LEFT JOIN (SELECT revision,hash FROM composition_exports WHERE workspace=$1 AND flow=$2 ORDER BY revision DESC LIMIT 1) latest ON true`, r.workspace, r.flow).Scan(&p.job.Revision, &p.previousHash); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (p *compositionPublication) findExport(tx *sql.Tx, r request) (bool, error) {
+	var prior string
+	err := tx.QueryRow(`SELECT id,revision,preview,status FROM composition_exports WHERE workspace=$1 AND flow=$2 AND actor=$3 AND idem=$4`, r.workspace, r.flow, r.actor, p.key).Scan(&p.job.ID, &p.job.Revision, &prior, &p.job.Status)
+	if err == nil {
+		if prior != p.previewID {
+			return false, fail(409)
+		}
+		return true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	return false, nil
+}
+
+func (p *compositionPublication) loadSource(tx *sql.Tx, r request) error {
+	if !p.preview {
+		err := tx.QueryRow(`SELECT source,environment,hash,target FROM composition_previews WHERE workspace=$1 AND flow=$2 AND id=$3 AND version=$4 AND revision=$5 AND expires_at>clock_timestamp()`, r.workspace, r.flow, p.previewID, p.version, p.job.Revision).Scan(&p.req.Source, &p.req.Environment, &p.expectedHash, &p.req.Target)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fail(409)
+		}
 		if err != nil {
 			return err
 		}
-		if req.Source != nil {
+	}
+	p.managed = p.req.Target == managedTarget
+	if p.req.Target != exportTarget && (!p.managed || !managedEnabled()) {
+		return invalid("target")
+	}
+	if p.req.Draft != nil && *p.req.Draft != p.version {
+		return fail(409)
+	}
+	if p.req.Source != nil {
+		if err := tx.QueryRow("SELECT yaml FROM composition_exports WHERE workspace=$1 AND flow=$2 AND revision=$3", r.workspace, r.flow, *p.req.Source).Scan(&p.raw); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *compositionPublication) checkPlan(tx *sql.Tx, r request, f *composition.Document[composition.Flow], env *composition.Document[composition.Environment]) error {
+	p.hash = contracts.PlanHash(string(p.artifact))
+	p.affected = object{"route": f.Metadata.Name, "path": f.Spec.Endpoint.Path, "method": f.Spec.Endpoint.Method, "plugin": "boxer"}
+	if !p.preview {
+		if err := authorizeComposition(tx, r); err != nil {
+			return err
+		}
+	}
+	if p.managed {
+		var err error
+		p.graph, err = managedGraph(tx, r, f, env, p.artifact, &p.previousHash)
+		if err != nil {
+			return err
+		}
+		if p.req.Source != nil {
 			var same bool
-			if err = tx.QueryRow("SELECT target='kong' AND status='CP_ACCEPTED' AND environment=$4 AND destination=$5 AND graph=$6::jsonb FROM composition_exports WHERE workspace=$1 AND flow=$2 AND revision=$3", r.workspace, r.flow, *req.Source, environment, graph.Destination, string(graph.Config)).Scan(&same); err != nil {
+			if err = tx.QueryRow("SELECT target='kong' AND status='CP_ACCEPTED' AND environment=$4 AND destination=$5 AND graph=$6::jsonb FROM composition_exports WHERE workspace=$1 AND flow=$2 AND revision=$3", r.workspace, r.flow, *p.req.Source, p.environment, p.graph.Destination, string(p.graph.Config)).Scan(&same); err != nil {
 				return err
 			}
 			if !same {
 				return fail(409)
 			}
 		}
-		hash = graphHash(graph, environment)
-		config = string(graph.Config)
-		affected["host"] = graph.Host
-		affected["route"] = graph.RouteName()
-		job.Status = "APPLYING"
+		p.hash = graphHash(p.graph, p.environment)
+		p.config = string(p.graph.Config)
+		p.affected["host"] = p.graph.Host
+		p.affected["route"] = p.graph.RouteName()
+		p.job.Status = "APPLYING"
 	}
-	if !preview && hash != expectedHash {
+	if !p.preview && p.hash != p.expectedHash {
 		return fail(409)
 	}
-	if managed {
-		if err = graphError(graph.Check(r.Context())); err != nil {
+	if p.managed {
+		if err := graphError(p.graph.Check(r.Context())); err != nil {
 			return err
 		}
 	}
-	if preview {
-		if _, err = tx.Exec("DELETE FROM composition_previews WHERE workspace=$1 AND flow=$2 AND expires_at<=now()", r.workspace, r.flow); err != nil {
-			return err
-		}
-		var expires string
-		err = tx.QueryRow(`INSERT INTO composition_previews(workspace,flow,version,revision,source,environment,hash,target)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,expires_at`, r.workspace, r.flow, version, job.Revision, req.Source, environment, hash, req.Target).Scan(&submit.PreviewID, &expires)
-		if err != nil {
-			return err
-		}
-		if err = tx.Commit(); err != nil {
-			return err
-		}
-		return reply(w, 200, object{
-			"previewId": submit.PreviewID, "expiresAt": expires, "revision": job.Revision,
-			"sourceRevision": req.Source, "draftVersion": version, "environmentVersion": environment,
-			"planHash": hash, "previousPlanHash": previousHash, "target": req.Target, "exportOnly": !managed,
-			"diagnostics": []object{}, "affectedResources": []object{affected},
-		})
+	return nil
+}
+
+func (p *compositionPublication) savePreview(w http.ResponseWriter, tx *sql.Tx, r request) error {
+	if _, err := tx.Exec("DELETE FROM composition_previews WHERE workspace=$1 AND flow=$2 AND expires_at<=now()", r.workspace, r.flow); err != nil {
+		return err
 	}
-	err = tx.QueryRow(`INSERT INTO composition_exports(workspace,flow,revision,source,actor,idem,preview,yaml,version,environment,artifact,hash,target,status,graph,destination)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`, r.workspace, r.flow, job.Revision, req.Source, r.actor, key, submit.PreviewID, raw, version, environment, string(artifact), hash, req.Target, job.Status, config, graph.Destination).Scan(&job.ID)
+	var expires string
+	err := tx.QueryRow(`INSERT INTO composition_previews(workspace,flow,version,revision,source,environment,hash,target)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,expires_at`, r.workspace, r.flow, p.version, p.job.Revision, p.req.Source, p.environment, p.hash, p.req.Target).Scan(&p.previewID, &expires)
 	if err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	if managed {
-		if err = s.applyGraph(r, &job, graph, environment); err != nil {
-			return err
-		}
-	}
-	return exported(w, r, job)
+	return reply(w, 200, object{
+		"previewId": p.previewID, "expiresAt": expires, "revision": p.job.Revision,
+		"sourceRevision": p.req.Source, "draftVersion": p.version, "environmentVersion": p.environment,
+		"planHash": p.hash, "previousPlanHash": p.previousHash, "target": p.req.Target, "exportOnly": !p.managed,
+		"diagnostics": []object{}, "affectedResources": []object{p.affected},
+	})
+}
+
+func (p *compositionPublication) insertExport(tx *sql.Tx, r request) error {
+	return tx.QueryRow(`INSERT INTO composition_exports(workspace,flow,revision,source,actor,idem,preview,yaml,version,environment,artifact,hash,target,status,graph,destination)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`, r.workspace, r.flow, p.job.Revision, p.req.Source, r.actor, p.key, p.previewID, p.raw, p.version, p.environment, string(p.artifact), p.hash, p.req.Target, p.job.Status, p.config, p.graph.Destination).Scan(&p.job.ID)
 }
 
 func exported(w http.ResponseWriter, r request, job deployment) error {
