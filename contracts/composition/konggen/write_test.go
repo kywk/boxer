@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/boxer/contracts/composition"
@@ -29,6 +30,27 @@ func TestWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("flow recovery", func(t *testing.T) {
+		for _, jq := range []string{"{status: 502, body: .error.node}", "["} {
+			src := strings.Replace(string(data), "  mode: aggregate", "  mode: aggregate\n  onError: {jq: \""+jq+"\"}", 1)
+			doc, err := composition.Parse[composition.Flow]("recovery.yaml", []byte(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			err = Write(dir, doc, e)
+			want := "recovery.yaml:10:17 [kong]  spec.onError.jq"
+			if jq == "[" {
+				want = "recovery.yaml:10:12 [go]  onError.jq"
+			}
+			if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), ".error.node") {
+				t.Fatalf("want %q, got %v", want, err)
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatal(files, err)
+			}
+		}
+	})
 	dir := t.TempDir()
 	if err := Write(dir, f, e); err != nil {
 		t.Fatal(err)

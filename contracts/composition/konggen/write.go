@@ -67,6 +67,9 @@ func WriteProject(dir string, flows []*flow, e *environment) error {
 		names[name], paths[key] = f.File, f.File
 		config, err := configuration(f, e, deps)
 		if err != nil {
+			if _, ok := err.(*composition.Diagnostic); ok {
+				return err
+			}
 			return fmt.Errorf("%s: %w", f.File, err)
 		}
 		route := map[string]any{
@@ -99,6 +102,20 @@ func WriteProject(dir string, flows []*flow, e *environment) error {
 	return writeYAML(dir, "dependencies.yaml", map[string]any{"plugins": []string{"boxer"}, "services": deps})
 }
 
+func field(n *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
+		}
+	}
+	return n
+}
+
+func unsupported(f *flow, at *yaml.Node, id, name, reason string) error {
+	return &composition.Diagnostic{File: f.File, Line: at.Line, Column: at.Column,
+		Target: "kong", Node: id, Field: name, Reason: reason}
+}
+
 func configuration(f *flow, e *environment, deps map[string]string) (map[string]any, error) {
 	// Preserve omitted status and the original YAML field spelling.
 	var source struct {
@@ -108,6 +125,11 @@ func configuration(f *flow, e *environment, deps map[string]string) (map[string]
 		return nil, err
 	}
 	spec := f.Spec
+	src := field(f.Source.Content[0], "spec")
+	if spec.OnError.JQ != "" {
+		return nil, unsupported(f, field(field(src, "onError"), "jq"), "", "spec.onError.jq",
+			"unsupported flow error handler, use a target that supports recovery")
+	}
 	// Gateway compares every route against the same project allowlist.
 	services := deps
 	config := map[string]any{"mode": spec.Mode, "path": spec.Endpoint.Path, "nodes": source.Spec.Nodes, "services": services}
