@@ -1,4 +1,4 @@
-import { accepts, channel, endpoint, read, target } from './protocol.js'
+import { accepts, channel, endpoint, read, save, target } from './protocol.js'
 
 const assets = new URL('.', import.meta.url)
 const base = new URL('../', assets).pathname
@@ -24,7 +24,13 @@ function sync() {
   document.body.append(panel)
   let dialog
   let baseline
+  let draft
+  let saving = false
+  const api = () => endpoint(window.K_CONFIG, location, context)
+  const authorized = () => window.K_CONFIG.RBAC === 'on'
+  const timeout = () => AbortSignal.any([abort.signal, AbortSignal.timeout(15000)])
   function close() {
+    if (saving && active()) return
     dialog?.close()
     dialog?.remove()
     dialog = null
@@ -36,14 +42,14 @@ function sync() {
     open.disabled = true
     status.textContent = 'Boxer · 正在核對實例…'
     try {
-      const api = endpoint(window.K_CONFIG, location, context)
-      const snapshot = await read(api, context, AbortSignal.any([abort.signal, AbortSignal.timeout(10000)]))
+      const snapshot = await read(api(), context, timeout(), authorized())
       if (!active()) return
       const changed = baseline && (snapshot.version !== baseline.version || snapshot.routeId !== baseline.routeId)
       baseline = snapshot
       status.textContent = (changed ? '線上版本或綁定已變更，請重新確認。' : '') +
         'Boxer · ' + snapshot.workspace + ' · Route ' + snapshot.routeId +
-        ' · ' + snapshot.config.plan_hash.slice(0, 12) + ' · 缺少 YAML 來源，僅供檢視' +
+        ' · ' + (snapshot.route ? 'aggregate · ' + (snapshot.writable ? '可預覽儲存' : '僅可匯出') :
+          snapshot.config.plan_hash.slice(0, 12) + ' · 缺少 YAML 來源，僅供檢視') +
         (window.K_CONFIG.RBAC === 'off' ? '（Manager 未啟用 RBAC）' : '')
       if (expand && !changed) show(snapshot)
     } catch (error) {
@@ -72,12 +78,44 @@ function sync() {
     url.searchParams.set('instanceId', context.instanceId)
     frame.src = url.href
     let sent = false
-    function receive(event) {
+    function send(type, extra = {}) {
+      const {workspace, instanceId, routeId, version, config, route, writable} = snapshot
+      frame.contentWindow.postMessage({channel, type, workspace, instanceId, routeId, version,
+        config, route, writable, source:null, ...extra}, location.origin)
+    }
+    async function receive(event) {
       if (!active() || modal !== dialog || !accepts(event, frame.contentWindow, location.origin, context.instanceId)) return
       if (event.data.type === 'close') close()
       if (event.data.type === 'ready' && !sent) {
         sent = true
-        frame.contentWindow.postMessage({ channel, type: 'init', ...snapshot }, location.origin)
+        send('init', {draft:draft?.version === snapshot.version ? draft.text : undefined})
+        return
+      }
+      const data = event.data
+      if (!sent || saving || !snapshot.route || data.version !== snapshot.version) return
+      if (data.type === 'draft' && typeof data.text === 'string') draft = {version:data.version, text:data.text}
+      if (data.type !== 'save' || !snapshot.writable) return
+      if (!authorized()) {
+        send('failed', {message:'Manager 授權已變更，請重新開啟'})
+        return
+      }
+      if (!window.confirm('確認更新 Boxer 實例 ' + snapshot.instanceId + ' 的節點設定？')) {
+        send('cancel')
+        return
+      }
+      saving = back.disabled = true
+      try {
+        snapshot = await save(api(), snapshot, data.nodes, timeout())
+        baseline = snapshot
+        draft = {version:snapshot.version, text:data.text}
+        if (active()) {
+          status.textContent = 'Boxer · 已重讀核對 ' + snapshot.instanceId
+          send('saved', {draft:data.text})
+        }
+      } catch (error) {
+        if (active()) send('failed', {message:error.constructor === Error ? error.message : '無法確認儲存結果，請返回重讀'})
+      } finally {
+        saving = back.disabled = false
       }
     }
     window.addEventListener('message', receive)
