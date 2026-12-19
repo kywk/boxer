@@ -1,0 +1,8 @@
+apiVersion: boxer/v1
+kind: Composition
+metadata: {name: example}
+spec:
+  mode: aggregate
+  endpoint: {method: GET, path: "/test"}
+  nodes:
+    - {id: result, type: response, inputs: {body: request.body}, status: 199}

@@ -1,0 +1,10 @@
+apiVersion: boxer/v1
+kind: Composition
+metadata: {name: example}
+spec:
+  mode: proxy
+  upstream: customer-api
+  endpoint: {method: PATCH, path: "/test"}
+  nodes:
+    - {id: send, type: service_request, inputs: {body: request.body}}
+    - {id: result, type: response, inputs: {body: service_response.body}}

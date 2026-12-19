@@ -1,0 +1,50 @@
+apiVersion: boxer/v1
+kind: Composition
+metadata:
+  name: second
+spec:
+  endpoint:
+    method: GET
+    path: /customers/{id}/second
+  mode: aggregate
+  onError: {jq: "["}
+  nodes:
+    - id: customer
+      type: call
+      service: customer-api
+      method: GET
+      path: /customers/{id}
+      inputs:
+        id: request.path.id
+    - id: policies
+      type: call
+      service: policy-api
+      method: GET
+      path: /customers/{id}/policies
+      inputs:
+        id: request.path.id
+    - id: compose
+      type: jq
+      inputs:
+        customer: customer.body
+        policies: policies.body
+      outputMode: single
+      jq: |
+        {
+          id: .customer.id,
+          name: .customer.name,
+          activePolicies: [.policies.items[] | select(.active == true) | .id]
+        }
+    - id: result
+      type: response
+      status: 200
+      headers:
+        Content-Type: application/json
+      inputs:
+        body: compose
+editor:
+  positions:
+    customer: {x: 240, y: 80}
+    policies: {x: 240, y: 280}
+    compose: {x: 520, y: 180}
+    result: {x: 800, y: 180}
