@@ -6,7 +6,7 @@ import tests from './tests.yaml?raw'
 import { fixtures, sampleInputs, type Pin } from './offline'
 import type { Step } from './document'
 
-const props = defineProps<{source:string, composition:string, node?:Step, calls:Step[], locked:boolean}>()
+const props = defineProps<{source:string, composition:string, node?:Step, calls:Step[], locked:boolean, blocked:boolean}>()
 const emit = defineEmits<{apply:[filter:string]}>()
 const dialog = useTemplateRef('dialog')
 const playground = shallowRef(false)
@@ -56,7 +56,7 @@ function open(jq=false,draft?:string) {
   dialog.value?.showModal()
 }
 async function run() {
-  if (busy.value) return
+  if (props.blocked || busy.value) return
   clear()
   busy.value=true
   const start=performance.now()
@@ -77,7 +77,11 @@ async function run() {
     busy.value=false
   }
 }
-function runSuite() { open(); run() }
+function runSuite() {
+  if (props.blocked || busy.value) return
+  open()
+  run()
+}
 defineExpose({open,runSuite})
 </script>
 
@@ -88,6 +92,7 @@ defineExpose({open,runSuite})
       <button :disabled="busy" @click="dialog?.close()">關閉</button>
     </div>
     <p>離線 WASM · 僅 Mock，未開放 Live／Hybrid。測資僅保留在本次編輯工作階段。</p>
+    <p v-if="blocked" class="bad" role="alert">請先關閉此視窗，修正 YAML 或畫布問題後再執行。</p>
     <fieldset :disabled="busy">
       <div class="strip">
         <template v-if="playground">
@@ -101,7 +106,7 @@ defineExpose({open,runSuite})
           <button :aria-pressed="!!pin" @click="togglePin">{{ pin?'解除 Pin '+pin.id:'Pin Mock' }}</button>
         </template>
         <span class="fill"></span>
-        <button class="primary" @click="run">{{ busy?'運算中…':playground?'執行 jq':'Run TestSuite' }}</button>
+        <button class="primary" :disabled="blocked" @click="run">{{ busy?'運算中…':playground?'執行 jq':'Run TestSuite' }}</button>
       </div>
       <details v-if="pin">
         <summary :class="{bad:stale}">{{ stale?'⚠ Pin 可能過期，仍沿用快照':'固定 Mock 快照' }} · {{ pin.name }} / {{ pin.id }}</summary>
