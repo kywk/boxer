@@ -322,4 +322,4 @@ local function execute(plan)
   error(result,0)
 end
 
-return { validate=validate, execute=execute }
+return { validate=validate, execute=execute, fetch=fetch }

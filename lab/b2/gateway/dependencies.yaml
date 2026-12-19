@@ -1,0 +1,5 @@
+plugins:
+    - boxer
+services:
+    customer-api: https://customer.example.invalid
+    policy-api: https://policy.example.invalid

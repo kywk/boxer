@@ -1,0 +1,50 @@
+_format_version: "3.0"
+routes:
+    - methods:
+        - GET
+      name: customer-overview
+      paths:
+        - ~/customers/[^/]+/overview$
+      plugins:
+        - config:
+            mode: aggregate
+            nodes:
+                - id: customer
+                  inputs:
+                    id: request.path.id
+                  method: GET
+                  path: /customers/{id}
+                  service: customer-api
+                  type: call
+                - id: policies
+                  inputs:
+                    id: request.path.id
+                  method: GET
+                  path: /customers/{id}/policies
+                  service: policy-api
+                  type: call
+                - id: compose
+                  inputs:
+                    customer: customer.body
+                    policies: policies.body
+                  jq: |
+                    {
+                      id: .customer.id,
+                      name: .customer.name,
+                      activePolicies: [.policies.items[] | select(.active == true) | .id]
+                    }
+                  outputMode: single
+                  type: jq
+                - headers:
+                    Content-Type: application/json
+                  id: result
+                  inputs:
+                    body: compose
+                  status: 200
+                  type: response
+            path: /customers/{id}/overview
+            services:
+                customer-api: https://customer.example.invalid
+                policy-api: https://policy.example.invalid
+          name: boxer
+      strip_path: false
