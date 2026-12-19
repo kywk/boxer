@@ -132,3 +132,16 @@
     & textarea {height:24dvh; min-height:140px}
   }
 }
+
+.bx .editor {
+  & nav, & > .strip {gap:6px; padding:8px 14px}
+  & nav button, & > .strip button {padding:6px 9px}
+  & .file-actions {display:flex; flex-wrap:wrap; align-items:center; gap:6px}
+  & .identity {display:grid; min-width:0; margin-inline:4px 10px}
+  & .identity b, & .filename, & > .strip code {
+    max-width:min(20ch,70vw); overflow:hidden; text-overflow:ellipsis; white-space:nowrap
+  }
+  & .identity b {font-size:13px}
+  & > .strip {background:var(--bg)}
+  & > .strip .bad {overflow-wrap:anywhere; text-align:left}
+}
