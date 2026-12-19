@@ -51,6 +51,34 @@ func TestWrite(t *testing.T) {
 			}
 		}
 	})
+	t.Run("call inputs", func(t *testing.T) {
+		for _, path := range []string{"{id}", "prefix{body}", "{body}"} {
+			src := strings.Replace(string(data), "/customers/{id}\n", "/customers/"+path+"\n", 1)
+			input := "body: request.path.id"
+			if path == "{id}" {
+				input = "id: request.path.id\n        body: request.body"
+			}
+			src = strings.Replace(src, "id: request.path.id", input, 1)
+			doc, err := composition.Parse[composition.Flow]("body.yaml", []byte(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			err = Write(dir, doc, e)
+			if path == "{body}" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
+			if err == nil || !strings.Contains(err.Error(), "[kong] customer inputs.body") {
+				t.Fatalf("%s: %v", path, err)
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatal(files, err)
+			}
+		}
+	})
 	dir := t.TempDir()
 	if err := Write(dir, f, e); err != nil {
 		t.Fatal(err)

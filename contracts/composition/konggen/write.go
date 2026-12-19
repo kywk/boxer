@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/boxer/contracts/composition"
 	"gopkg.in/yaml.v3"
@@ -153,6 +155,15 @@ func configuration(f *flow, e *environment, deps map[string]string) (map[string]
 		case "call":
 			if n.Method != "GET" || len(n.Headers) > 0 {
 				return nil, fmt.Errorf("node %s: unsupported call method or headers", n.ID)
+			}
+			// Lua binds inputs only to complete path segments.
+			parts := strings.Split(n.Path, "/")
+			for key := range n.Inputs {
+				if !slices.Contains(parts, "{"+key+"}") {
+					node := field(src, "nodes").Content[i]
+					return nil, unsupported(f, field(field(node, "inputs"), key), n.ID, "inputs."+key,
+						"expected a full path parameter, check the call path and request body")
+				}
 			}
 			services[n.Service] = e.Spec.Services[n.Service].URL
 		case "jq":
