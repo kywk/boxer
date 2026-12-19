@@ -7,9 +7,11 @@ import (
  "errors"
  "io"
  "net/http"
+ {{if .HasProxy}}
+ "net/http/httputil"
  "net/url"
- "strings"
- "time"
+ "strconv"
+ {{end}}
 
  "github.com/itchyny/gojq"
 )
@@ -20,64 +22,30 @@ type Config struct {
 }
 
 func NewRouter(cfg Config)(http.Handler,error){
- query,err:=gojq.Parse({{printf "%q" .Query.JQ}})
- if err!=nil{return nil,err}
- code,err:=gojq.Compile(query)
- if err!=nil{return nil,err}
- services:=map[string]string{
- {{range $name,$base:=.Services}}{{printf "%q" $name}}:{{printf "%q" $base}},
- {{end}}}
- for name:=range services{
- if base,ok:=cfg.Services[name];ok{services[name]=strings.TrimRight(base,"/")}
- }
- client:=&http.Client{
- Transport:cfg.Transport,
- Timeout:3*time.Second,
- CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse},
- }
  mux:=http.NewServeMux()
- mux.HandleFunc({{printf "%q" .Route}},func(w http.ResponseWriter,r *http.Request){
- if r.Method!=http.MethodGet{
- w.Header().Set("Allow","GET")
- http.Error(w,"method not allowed",405)
- return
- }
- ctx,cancel:=context.WithTimeout(r.Context(),10*time.Second)
- defer cancel()
- {{range $part:=parts .Route}}{{with param $part}}
- switch r.PathValue({{printf "%q" .}}){
- case "",".","..":http.Error(w,"invalid path",400);return
- }
- {{end}}{{end}}
- results:=make(chan result,{{len .Calls}})
- {{range .Calls}}
- go fetch(ctx,client,results,{{printf "%q" .ID}},services[{{printf "%q" .Service}}]
- {{- $inputs:=.Inputs}}{{range $part:=parts .Path}}{{with param $part}} + "/" + url.PathEscape(r.PathValue({{printf "%q" (key (index $inputs .))}})){{else}} + {{printf "%q" (printf "/%s" $part)}}{{end}}{{end}})
+ {{range .Operations}}
+ if err:=register{{.Name}}(mux,cfg);err!=nil{return nil,err}
  {{end}}
- bodies:=make(map[string]any)
- for range {{len .Calls}} {
- res:=<-results
- if res.err!=nil{http.Error(w,"upstream failed",502);return}
- bodies[res.name]=res.body
- }
- // jq node {{printf "%q" .Query.ID}}
- iter:=code.RunWithContext(ctx,map[string]any{
- {{range $name,$ref:=.Query.Inputs}}{{printf "%q" $name}}:bodies[{{printf "%q" (call $ref)}}],
- {{end}}})
- value,ok:=iter.Next()
- if _,failed:=value.(error);!ok||failed{http.Error(w,"jq failed",500);return}
- if _,more:=iter.Next();more || ctx.Err()!=nil{http.Error(w,"expected one jq result",500);return}
-
- // response node {{printf "%q" .Response.ID}}
- data,err:=json.Marshal(value)
- if err!=nil || ctx.Err()!=nil{http.Error(w,"response failed",500);return}
- w.Header().Set("Content-Type","application/json")
- w.WriteHeader({{.Response.Status}})
- w.Write(data)
- })
  return mux,nil
 }
 
+func compile(expr string)(*gojq.Code,error){
+ query,err:=gojq.Parse(expr)
+ if err!=nil{return nil,err}
+ return gojq.Compile(query)
+}
+
+func run(ctx context.Context,code *gojq.Code,input map[string]any)([]byte,error){
+ iter:=code.RunWithContext(ctx,input)
+ value,ok:=iter.Next()
+ if _,failed:=value.(error);!ok||failed{return nil,errors.New("jq failed")}
+ if _,more:=iter.Next();more||ctx.Err()!=nil{return nil,errors.New("expected one jq result")}
+ data,err:=json.Marshal(value)
+ if err!=nil||ctx.Err()!=nil{return nil,errors.New("invalid result")}
+ return data,nil
+}
+
+{{if .HasAggregate}}
 type result struct {
  name string
  body any
@@ -96,8 +64,13 @@ func getJSON(ctx context.Context,client *http.Client,target string)(any,error){
  if err!=nil{return nil,err}
  defer resp.Body.Close()
  if resp.StatusCode<200 || resp.StatusCode>=300{return nil,errors.New("upstream status")}
+ return readJSON(resp.Body)
+}
+{{end}}
+
+func readJSON(reader io.Reader)(any,error){
  const limit=2<<20
- data,err:=io.ReadAll(io.LimitReader(resp.Body,limit+1))
+ data,err:=io.ReadAll(io.LimitReader(reader,limit+1))
  if err!=nil || len(data)>limit || !json.Valid(data){return nil,errors.New("invalid upstream JSON")}
  dec:=json.NewDecoder(bytes.NewReader(data))
  dec.UseNumber()
@@ -105,3 +78,49 @@ func getJSON(ctx context.Context,client *http.Client,target string)(any,error){
  err=dec.Decode(&body)
  return body,err
 }
+
+{{if .HasProxy}}
+func transform(ctx context.Context,code *gojq.Code,key string,reader io.Reader)([]byte,error){
+ body,err:=readJSON(reader)
+ if err!=nil{return nil,err}
+ return run(ctx,code,map[string]any{key:body})
+}
+
+func jsonBody(header http.Header,data []byte)(io.ReadCloser,int64){
+ for _,key:=range []string{"Content-Encoding","Content-MD5","Digest","ETag","Trailer","Content-Range"}{
+ header.Del(key)
+ }
+ header.Set("Content-Type","application/json")
+ header.Set("Content-Length",strconv.Itoa(len(data)))
+ return io.NopCloser(bytes.NewReader(data)),int64(len(data))
+}
+
+func newProxy(transport http.RoundTripper,base string,code *gojq.Code,key string,status int)(http.Handler,error){
+ target,err:=url.Parse(base)
+ if err!=nil||target.Hostname()==""||target.User!=nil||(target.Scheme!="http"&&target.Scheme!="https"){
+ return nil,errors.New("invalid upstream")
+ }
+ return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+ proxy:=httputil.ReverseProxy{
+ Transport:transport,
+ Rewrite:func(req *httputil.ProxyRequest){
+ req.SetURL(target)
+ req.Out.Header.Set("Accept-Encoding","identity")
+ },
+ ModifyResponse:func(resp *http.Response)error{
+ if resp.StatusCode==101{return errors.New("upgrade unsupported")}
+ if resp.StatusCode==204||resp.StatusCode==205||resp.StatusCode==304{return nil}
+ data,err:=transform(r.Context(),code,key,resp.Body)
+ if err!=nil{return err}
+ resp.Body.Close()
+ resp.Body,resp.ContentLength=jsonBody(resp.Header,data)
+ resp.TransferEncoding=nil
+ resp.Trailer=nil
+ if status!=0{resp.StatusCode=status}
+ return nil
+ },
+ }
+ proxy.ServeHTTP(w,r)
+ }),nil
+}
+{{end}}
