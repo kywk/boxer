@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 var identifier = regexp.MustCompile("^[A-Za-z][A-Za-z0-9_]*$")
@@ -23,21 +25,47 @@ func parameters(path string) (map[string]bool, bool) {
 // Validate checks a parsed pair. The caller must explicitly authorize each
 // referenced binding. No network requests are made.
 func Validate(flow *Document[Flow], env *Document[Environment], allow func(service, destination string) bool) error {
+	return new(plan).validate(flow, env, allow)
+}
+
+// ValidateWithWarnings also reports nodes excluded from execution.
+func ValidateWithWarnings(flow *Document[Flow], env *Document[Environment], allow func(string, string) bool) ([]Diagnostic, error) {
+	var p plan
+	err := p.validate(flow, env, allow)
+	return p.unused, err
+}
+
+type plan struct {
+	order  []Node
+	unused []Diagnostic
+}
+
+func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow func(string, string) bool) error {
 	spec := flow.Spec
 	src := lookup(flow.Source.Content[0], "spec")
 	if spec.Mode != "aggregate" {
 		return problem(flow.File, lookup(src, "mode"), "", "mode", "unsupported mode")
 	}
 	params, ok := parameters(spec.Endpoint.Path)
-	if !ok || spec.Endpoint.Method == "" {
-		return problem(flow.File, lookup(src, "endpoint"), "", "endpoint", "invalid method or path")
+	if spec.Endpoint.Method != "GET" {
+		return problem(flow.File, lookup(src, "endpoint", "method"), "", "endpoint.method", "only GET supported")
+	}
+	if !ok {
+		return problem(flow.File, lookup(src, "endpoint"), "", "endpoint", "invalid path")
 	}
 	nodes := spec.Nodes
 	ids := map[string]int{}
 	response := -1
-	fail := func(i int, field, reason string) error {
-		n := lookup(src, "nodes").Content[i]
-		return problem(flow.File, lookup(n, strings.Split(field, ".")...), nodes[i].ID, field, reason)
+	nodeSource := func(i int) *yaml.Node {
+		raw := lookup(src, "nodes")
+		if i >= len(raw.Content) {
+			return &yaml.Node{Line: raw.Line, Column: raw.Column}
+		}
+		return raw.Content[i]
+	}
+	fail := func(i int, field, reason string) *Diagnostic {
+		n := lookup(nodeSource(i), strings.Split(field, ".")...)
+		return &Diagnostic{File: flow.File, Node: nodes[i].ID, Field: field, Reason: reason, Target: "go", Line: n.Line, Column: n.Column}
 	}
 	for i, n := range nodes {
 		switch n.ID {
@@ -55,8 +83,8 @@ func Validate(flow *Document[Flow], env *Document[Environment], allow func(servi
 		switch n.Type {
 		case "call":
 			fields = []string{"service", "method", "path", "requiredEffect"}
-			if n.Method == "" {
-				return fail(i, "method", "missing method")
+			if n.Method != "GET" {
+				return fail(i, "method", "only GET supported")
 			}
 			keys, ok := parameters(n.Path)
 			if !ok {
@@ -67,6 +95,9 @@ func Validate(flow *Document[Flow], env *Document[Environment], allow func(servi
 					return fail(i, "inputs."+k, "missing path input")
 				}
 			}
+			if len(n.Inputs) != len(keys) {
+				return fail(i, "inputs", "unexpected path input")
+			}
 			s, exists := env.Spec.Services[n.Service]
 			if !exists || n.Service == "" {
 				return fail(i, "service", "missing environment binding "+n.Service)
@@ -76,7 +107,7 @@ func Validate(flow *Document[Flow], env *Document[Environment], allow func(servi
 				return problem(env.File, lookup(binding, "provider"), n.ID, "services."+n.Service+".provider", "unsupported provider")
 			}
 			u, err := url.Parse(s.URL)
-			if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || u.RawQuery != "" || u.Fragment != "" || allow == nil || !allow(n.Service, s.URL) {
+			if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || strings.ContainsAny(s.URL, "?#") || allow == nil || !allow(n.Service, s.URL) {
 				return problem(env.File, lookup(binding, "url"), n.ID, "services."+n.Service+".url", "invalid or unauthorized destination")
 			}
 		case "jq":
@@ -101,10 +132,13 @@ func Validate(flow *Document[Flow], env *Document[Environment], allow func(servi
 			if _, ok := n.Inputs["body"]; !ok {
 				return fail(i, "inputs.body", "missing response body")
 			}
+			if len(n.Inputs) != 1 {
+				return fail(i, "inputs", "unexpected response input")
+			}
 		default:
 			return fail(i, "type", "unsupported node")
 		}
-		raw := lookup(src, "nodes").Content[i]
+		raw := nodeSource(i)
 		for j := 0; j < len(raw.Content); j += 2 {
 			key := raw.Content[j].Value
 			if !slices.Contains([]string{"id", "type", "inputs", "after"}, key) && !slices.Contains(fields, key) {
@@ -152,9 +186,23 @@ func Validate(flow *Document[Flow], env *Document[Environment], allow func(servi
 				return err
 			}
 		}
+		p.order = append(p.order, nodes[i])
 		state[i] = 2
 		return nil
 	}
+	// Only response and required effects (including their dependencies) run.
+	for i, n := range nodes {
+		if n.RequiredEffect && state[i] == 0 {
+			if err := visit(i); err != nil {
+				return err
+			}
+		}
+	}
+	if err := visit(response); err != nil {
+		return err
+	}
+	active := len(p.order)
+	// Still reject broken references and cycles in disconnected subgraphs.
 	for i := range nodes {
 		if state[i] == 0 {
 			if err := visit(i); err != nil {
@@ -162,6 +210,10 @@ func Validate(flow *Document[Flow], env *Document[Environment], allow func(servi
 			}
 		}
 	}
+	for _, n := range p.order[active:] {
+		p.unused = append(p.unused, *fail(ids[n.ID], "id", "unused node"))
+	}
+	p.order = p.order[:active]
 	return nil
 }
 
@@ -180,7 +232,10 @@ func ValidateSuite(s *Document[Suite], flow *Document[Flow], env *Document[Envir
 		return problem(s.File, cases, "", "cases", "missing cases")
 	}
 	for i, c := range s.Spec.Cases {
-		raw := cases.Content[i]
+		raw := cases
+		if i < len(cases.Content) {
+			raw = cases.Content[i]
+		}
 		for _, id := range slices.Sorted(maps.Keys(c.Mocks)) {
 			if !calls[id] || len(c.Mocks[id]) == 0 {
 				return problem(s.File, lookup(raw, "mocks", id), id, "mocks", "unknown call or empty mock sequence")

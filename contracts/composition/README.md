@@ -1,4 +1,4 @@
-# B1 P5 與 P3 的 Go 驗證
+# B2 C1 共用 Go 驗證與模擬
 
 在 contracts 目錄重跑 `CGO_ENABLED=0 go test -count=1 -timeout 15s -v ./composition`。Go 1.23.12 darwin/arm64、yaml.v3 v3.0.1、gojq v0.12.17 通過。整個模組的 `go test ./...` 也通過，既有 httptest 需允許本機監聽。
 
@@ -13,7 +13,11 @@
 | 移除 policy-api 綁定 | composition.yaml 20:16，policies service | 缺少環境綁定 |
 | policy-api 換成未授權網域 | environment.yaml 12:12，policies services.policy-api.url | 目的地被拒 |
 
-僅涵蓋 boxer/v1 aggregate 的 call、jq、response 與 after。TestSuite 檢查目標名稱、案例名稱與方法、呼叫引用及空 mock 序列。案例用合成資料比對路徑、宣告次數及回應，未執行 HTTP 或並行排程。proxy、SubFlow、未使用節點警告與部署能力檢查留待後續。引用欄位、診斷格式、服務授權介面尚未定版。
+僅涵蓋 boxer/v1 aggregate 的 call、jq、response 與 after。TestSuite 檢查目標名稱、案例名稱與方法、呼叫引用及空 mock 序列。入口及呼叫僅接受 GET。使用 `ValidateWithWarnings(flow, env, allow)` 可取得未使用節點的定位警告。這些節點仍須通過驗證，執行時只走 response、requiredEffect 及其 inputs、after 相依節點。
+
+`Simulate(flow, env, c)` 依相依順序執行單一案例，每個啟用的 call 取第一筆 mock，不等待 delayMs。每案 jq 共用一秒期限，array 每節點上限 1024 筆。`Test(flow, env, suite)` 逐案核對完整呼叫集合、次數、方法、路徑、回應狀態、標頭與 JSON 本文。兩者只檢查綁定格式，無 HTTP 連線或並行排程。部署前仍須以 allow 驗證目的地。
+
+proxy、SubFlow 與部署能力檢查留待後續。引用欄位、診斷格式、服務授權介面尚未定版。
 
 ## P3
 

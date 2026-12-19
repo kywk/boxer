@@ -38,39 +38,20 @@ func TestExamples(t *testing.T) {
 	if err = Validate(f, e, sandbox); err != nil {
 		t.Fatal(err)
 	}
-	if err = ValidateSuite(s, f, e); err != nil {
+	if err = Test(f, e, s); err != nil {
 		t.Fatal(err)
 	}
 	moved, err := Parse[Flow]("moved", []byte(strings.Replace(data, "240", "320", 1)))
 	if err != nil || !reflect.DeepEqual(moved.Spec, f.Spec) || reflect.DeepEqual(moved.Editor, f.Editor) {
 		t.Fatal("editor isolation", err)
 	}
-	nodes := map[string]Node{}
-	for _, n := range f.Spec.Nodes {
-		nodes[n.ID] = n
-	}
 	c := s.Spec.Cases[0]
-	expand := func(path string) string { return strings.ReplaceAll(path, "{id}", "C001") }
-	if c.Request.Path != expand(f.Spec.Endpoint.Path) {
-		t.Fatal(c.Request)
+	want := c.Expect.Calls["customer"]
+	want.Count++
+	c.Expect.Calls["customer"] = want
+	if err := Test(f, e, s); err == nil || !strings.Contains(err.Error(), "expect.calls.customer") {
+		t.Fatal(err)
 	}
-	jq := nodes["compose"]
-	input := map[string]any{}
-	for name, ref := range jq.Inputs {
-		id, field, _ := strings.Cut(ref, ".")
-		call, want := nodes[id], c.Expect.Calls[id]
-		if field != "body" || call.Inputs["id"] != "request.path.id" || want.Count != 1 || want.Method != call.Method || want.Path != expand(call.Path) {
-			t.Fatal(ref, want)
-		}
-		input[name] = c.Mocks[id][0].Body
-	}
-	body, err := RunJQ(context.Background(), jq.JQ, jq.OutputMode, input, 10)
-	result := nodes["result"]
-	got := Reply{Status: result.Status, Headers: result.Headers, Body: body}
-	if err != nil || result.Inputs["body"] != "compose" || !reflect.DeepEqual(got, c.Expect.Response) {
-		t.Fatal(got, err)
-	}
-	t.Log(c.Name, body)
 }
 
 func TestReject(t *testing.T) {
@@ -79,6 +60,7 @@ func TestReject(t *testing.T) {
 		name, from, to, reason string
 		environment            bool
 	}{
+		{"method", "method: GET", "method: POST", "only GET", false},
 		{"reference", "customer.body", "unknown.body", "unknown reference", false},
 		{"field", "customer.body", "customer.typo", "invalid reference", false},
 		{"cycle", "request.path.id", "compose", "dependency cycle", false},
@@ -185,5 +167,30 @@ func TestSuiteReferences(t *testing.T) {
 		if err = ValidateSuite(s, f, e); err == nil {
 			t.Fatal("accepted missing reference", from)
 		}
+	}
+}
+
+func TestUnused(t *testing.T) {
+	data := strings.Replace(example(t, "composition"), "body: compose", "body: customer.body", 1)
+	f, err := Parse[Flow]("composition.yaml", []byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := Parse[Environment]("environment.yaml", []byte(example(t, "environment")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	warnings, err := ValidateWithWarnings(f, e, sandbox)
+	if err != nil || len(warnings) != 2 || warnings[0].Node != "policies" || warnings[0].Line == 0 || warnings[1].Node != "compose" {
+		t.Fatal(warnings, err)
+	}
+	c := Case{Request: Endpoint{"GET", "/customers/A%2FB/overview"}, Mocks: map[string][]Reply{"customer": {{Status: 200, Body: "ok"}}}}
+	got, err := Simulate(f, e, c)
+	if err != nil || got.Body != "ok" {
+		t.Fatal(got, err)
+	}
+	f.Spec.Nodes[3].After = []string{"policies"}
+	if _, err := Simulate(f, e, c); err == nil || !strings.Contains(err.Error(), "policies: mock sequence exhausted") {
+		t.Fatal(err)
 	}
 }
