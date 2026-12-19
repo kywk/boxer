@@ -1,0 +1,11 @@
+[
+  ["merge", "{id:.customer.id,name:.customer.name,activePolicies:[.policies.items[]|select(.active)|.id]}", "{\"customer\":{\"id\":\"C001\",\"name\":\"Alice\"},\"policies\":{\"items\":[{\"id\":\"P001\",\"active\":true},{\"id\":\"P002\",\"active\":false}]}}", ["{\"id\":\"C001\",\"name\":\"Alice\",\"activePolicies\":[\"P001\"]}"]],
+  ["append", ".trace += [\"req\"]", "{\"trace\":[]}", ["{\"trace\":[\"req\"]}"]],
+  ["many", ".[]", "[1,2]", ["1","2"]],
+  ["zero", "empty", "{}", []],
+  ["null", ".", "null", ["null"]],
+  ["array", ".", "[]", ["[]"]],
+  ["type", ".x", "42", ["ERROR"]],
+  ["precision", ". + 1", "9007199254740992", ["9007199254740993"]],
+  ["limit", "range(0;100)", "{}", ["LIMIT"]]
+]
