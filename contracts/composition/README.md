@@ -1,6 +1,79 @@
-# B2 C1 共用 Go 驗證與模擬
+# B3 共用 Go 流程執行器與模擬
 
-在 contracts 目錄重跑 `CGO_ENABLED=0 go test -count=1 -timeout 15s -v ./composition`。Go 1.23.12 darwin/arm64、yaml.v3 v3.0.1、gojq v0.12.17 通過。整個模組的 `go test ./...` 也通過，既有 httptest 需允許本機監聽。
+在 contracts 目錄執行 `go test -race -count=1 -timeout 15s ./composition`。本頁限定父層套件，子目錄的產碼與 Gateway 需另驗能力。
+
+## B5 Go 產碼整合
+
+啟動時用 `Parse[Flow]` 與 `Parse[Environment]` 解析內嵌 YAML，保留 Source 供驗證。每條路由建一個可並行重用的 Executor，建立後勿修改文件。以下假設 allow 為部署端服務與目的地允許清單，sendOne 為實際 HTTP 函式。
+
+```go
+executor, err := composition.NewExecutor(flow, env, allow, composition.CallFunc(sendOne))
+if err != nil {
+    return err
+}
+// 在 handler 內傳入已解碼的 JSON、已篩選的標頭及 escaped path。
+reply, err := executor.Execute(r.Context(), composition.Request{
+    Endpoint: composition.Endpoint{Method: r.Method, Path: r.URL.EscapedPath()},
+    Body: body, Headers: headers,
+})
+```
+
+- `Caller.Call(context.Context, CallRequest) (Reply, error)` 每次只送一次，需支援並行、遵循 context，禁止自動重新導向或隱藏重試。BaseURL 已通過 allow，Path 為獨立路徑，實作須固定 scheme、host、基底路徑，套用網路政策與標頭過濾。輸入唯讀，本文使用 JSON 型別（物件 map[string]any、陣列 []any）。Attempt 從 1 開始，Index 為逐項索引，其餘為 -1。
+- 收到 HTTP 回應（含非 2xx）回傳 Reply 與 nil。串流讀取限制 2 MiB，超限回傳 `ErrResponseTooLarge`，核心另檢查重新編碼後的 JSON 大小。一般傳輸錯誤可重試。使用 `errors.As` 取得 `*composition.Failure`，另處理 context 取消及期限。對外只送核准欄位。成功時以 Reply 的 Status、Headers、Body 寫一次回應。
+- `Simulate`、`Test` 使用相同執行器，僅注入 mock，無網路。產碼勿嵌入測試資料。原 B2 產碼器若自行解讀節點，必須在支援前拒絕新版欄位，以免略過錯誤策略。
+
+## 本版 YAML 子集
+
+欄位拼法為本套件暫定。aggregate 入口沿用 GET。proxy 入口及 call 支援 GET、HEAD、OPTIONS、POST、PUT、PATCH、DELETE。兩者都需唯一 response，inputs.body 引用輸出。節點 ID 唯一，`after` 強制先後，`requiredEffect: true` 的 call 一定執行且失敗會向上傳遞（可明訂 default 或 branch）。其他節點僅在相依路徑上求值，每請求每節點最多一次，含共用分支。未選分支仍驗證循環、欄位與授權。
+
+```yaml
+spec:
+  endpoint: {method: POST, path: /items}
+  mode: proxy
+  upstream: customer-api
+  nodes:
+    - {id: prepare, type: jq, inputs: {v: request.body}, jq: '.v + {via: "boxer"}', outputMode: single}
+    - {id: send, type: service_request, inputs: {body: prepare}}
+    - {id: read, type: jq, inputs: {v: service_response.body}, jq: '.v', outputMode: single}
+    - {id: result, type: response, inputs: {body: read}}
+```
+
+proxy 的 upstream 對應 Environment.services 邏輯名稱。省略 service_request 會傳入原始解碼本文，保留請求方法與路徑。原上游以 `service_response` 派送一次，Proxy 為 true。response.status 省略或為 0 保留原上游狀態（含 404），標頭以 response.headers 為準。原始位元組與 query 由外層處理，本介面只傳 JSON 與路徑。
+
+### 呼叫、策略與上限
+
+```yaml
+- id: primary
+  type: call
+  service: customer-api
+  method: GET
+  path: /customers/{id}
+  inputs: {id: request.path.id}
+  successStatuses: [404]
+  timeoutMs: 500
+  retry: {maxAttempts: 2, backoffMs: 20, exponential: true, jitter: true}
+  onError: branch
+  fallback: backup.body
+- {id: backup, type: call, service: customer-api, method: GET, path: /backup}
+```
+
+- call 可指定固定 headers、路徑參數及 inputs.body（若路徑有 {body} 則用於路徑）。成功為 2xx 加 successStatuses。輸出 status、headers、body、durationMs、error、skipped。408、429、5xx、逾時與傳輸失敗可重試，預設一次，最多三次含首次。GET、HEAD、OPTIONS 以外重送需 `retry.safe: true`。支援固定或指數退避、抖動及 Retry-After，等待超出剩餘期限就結束重試。
+- 耗盡後 onError 預設 fail，skip 回傳 skipped，default 以 default 常值補 body，branch 將 fallback 引用值放入 body，三者保留遮罩後的 error。必要呼叫禁止 skip。
+- spec.timeoutMs 預設及上限 10000，單次 timeoutMs 3000，maxCalls 30，maxConcurrent 10，節點上限 50。原上游、逐項、備援與重試共用期限及額度。硬上限與 mock 樣本不足直接終止。
+- TestSuite 的 case 可設 requestBody、repeatLast（預設 false）。mocks 依節點 ID 提供序列，delayMs 實際等待。並行 forEach 每個索引預留 maxAttempts 筆（預設 1），包含未用的重試位置，依輸入順序排列。expect.calls 的 path 可用 `/{item}` 比對逐項路徑。
+
+### 資料及控制
+
+| type | 設定及行為 |
+|---|---|
+| static、set | value 常值、inputs.value 引用，均以節點 ID 命名 |
+| merge | mode 為 named 時用 inputs。object、array、byKey 用 branches 有序引用清單。物件後值覆蓋，陣列串接，byKey 另指定 key，依首次出現排序，缺鍵或非純量鍵失敗 |
+| validation | inputs.value 配 schema，只接受 type 及物件的 required、巢狀 properties，成功傳回原值，失敗提供欄位位置 |
+| branch、switch | jq 使用具名 inputs，單筆布林選 then 或 else，switch 將字串、數字或布林轉為字串比對 cases，未命中走 else。目標皆為引用 |
+| parallel、allSettled | branches 有序引用清單。parallel.mode 預設 all，等待完成後傳遞錯誤。allSettled 輸出依序為 fulfilled/value 或 rejected/error。必要副作用失敗仍阻止成功回應 |
+| forEach | inputs.items 陣列，maxItems 預設與上限 20，concurrency 預設 1、上限 10。選 jq 單值運算（.item、.index）或 call 欄位搭配路徑 {item} 收集本文。onError 為 fail、skip、default 搭配 default 值、settled，保留輸入順序 |
+
+未知欄位與節點明拒。尚無完整 JSON Schema、子流程、流程錯誤處理器、failFast、提前回應、快取、OAuth、動態 URL、非 url 服務提供者、表單與 query DSL。一般相依節點循序求值，需明訂 parallel 或 forEach 才並行。未驗證正式 HTTP、Gateway 或跨目標一致性。
 
 ## P5
 
@@ -13,11 +86,7 @@
 | 移除 policy-api 綁定 | composition.yaml 20:16，policies service | 缺少環境綁定 |
 | policy-api 換成未授權網域 | environment.yaml 12:12，policies services.policy-api.url | 目的地被拒 |
 
-僅涵蓋 boxer/v1 aggregate 的 call、jq、response 與 after。TestSuite 檢查目標名稱、案例名稱與方法、呼叫引用及空 mock 序列。入口及呼叫僅接受 GET。使用 `ValidateWithWarnings(flow, env, allow)` 可取得未使用節點的定位警告。這些節點仍須通過驗證，執行時只走 response、requiredEffect 及其 inputs、after 相依節點。
-
-`Simulate(flow, env, c)` 依相依順序執行單一案例，每個啟用的 call 取第一筆 mock，不等待 delayMs。每案 jq 共用一秒期限，array 每節點上限 1024 筆。`Test(flow, env, suite)` 逐案核對完整呼叫集合、次數、方法、路徑、回應狀態、標頭與 JSON 本文。兩者只檢查綁定格式，無 HTTP 連線或並行排程。部署前仍須以 allow 驗證目的地。
-
-proxy、SubFlow 與部署能力檢查留待後續。引用欄位、診斷格式、服務授權介面尚未定版。
+使用 `ValidateWithWarnings(flow, env, allow)` 可取得未使用節點的定位警告。TestSuite 檢查目標、案例名稱、方法、呼叫引用與 mock 樣本。`Test` 核對完整呼叫集合、次數、方法、路徑、回應狀態、標頭與 JSON 本文。
 
 ## P3
 

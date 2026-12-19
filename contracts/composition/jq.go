@@ -19,6 +19,8 @@ func compile(expr string) (*gojq.Code, error) {
 	return code, nil
 }
 
+var errResults = errors.New("jq result limit exceeded")
+
 // RunJQ applies composition output semantics. Use a deadline for untrusted
 // streams. maxResults bounds array cardinality, not individual value size.
 func RunJQ(ctx context.Context, expr, mode string, input map[string]any, maxResults int) (any, error) {
@@ -35,7 +37,7 @@ func RunJQ(ctx context.Context, expr, mode string, input map[string]any, maxResu
 	if err != nil {
 		return nil, err
 	}
-	iter := code.RunWithContext(ctx, input)
+	iter := code.RunWithContext(ctx, copyJSON(input))
 	values := []any{}
 	for {
 		v, ok := iter.Next()
@@ -57,7 +59,7 @@ func RunJQ(ctx context.Context, expr, mode string, input map[string]any, maxResu
 			}
 		case "array":
 			if len(values) >= maxResults {
-				return nil, errors.New("jq result limit exceeded")
+				return nil, errResults
 			}
 		}
 		values = append(values, v)
@@ -69,4 +71,23 @@ func RunJQ(ctx context.Context, expr, mode string, input map[string]any, maxResu
 		return nil, errors.New("no jq result")
 	}
 	return values[0], nil
+}
+
+// gojq normalizes numbers in place. Branches and requests share read-only inputs.
+func copyJSON(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, item := range x {
+			out[k] = copyJSON(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = copyJSON(item)
+		}
+		return out
+	}
+	return v
 }

@@ -2,14 +2,17 @@ package composition
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -19,7 +22,7 @@ func Simulate(f *Document[Flow], e *Document[Environment], c Case) (Reply, error
 	if err != nil {
 		return Reply{}, err
 	}
-	reply, _, err := p.run(f.Spec.Endpoint, c)
+	reply, _, err := p.run(c)
 	return reply, err
 }
 
@@ -78,54 +81,42 @@ func callPath(template string, inputs map[string]any) (string, error) {
 	return path, err
 }
 
-func (p *plan) run(endpoint Endpoint, c Case) (Reply, map[string][]Endpoint, error) {
-	if c.Request.Method != endpoint.Method {
-		return Reply{}, nil, fmt.Errorf("request method mismatch")
-	}
-	values, err := matchPath(endpoint.Path, c.Request.Path)
-	if err != nil {
-		return Reply{}, nil, err
-	}
-	calls := map[string][]Endpoint{}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
+var errMock = errors.New("mock sequence exhausted")
+
+func (p *plan) run(c Case) (Reply, map[string][]Endpoint, error) {
+	// Reserve fixed attempt slots per input so scheduling cannot swap samples.
+	strides := map[string]int{}
 	for _, n := range p.order {
-		inputs := map[string]any{}
-		for key, ref := range n.Inputs {
-			inputs[key] = values[ref]
-		}
-		switch n.Type {
-		case "call":
-			path, err := callPath(n.Path, inputs)
-			if err != nil {
-				return Reply{}, nil, fmt.Errorf("%s: %w", n.ID, err)
-			}
-			attempt := len(calls[n.ID])
-			if attempt >= len(c.Mocks[n.ID]) {
-				return Reply{}, nil, fmt.Errorf("%s: mock sequence exhausted", n.ID)
-			}
-			calls[n.ID] = append(calls[n.ID], Endpoint{Method: n.Method, Path: path})
-			mock := c.Mocks[n.ID][attempt]
-			headers := map[string]any{}
-			for k, v := range mock.Headers {
-				headers[k] = v
-			}
-			result := map[string]any{"body": mock.Body, "headers": headers, "status": mock.Status}
-			values[n.ID] = result
-			for k, v := range result {
-				values[n.ID+"."+k] = v
-			}
-		case "jq":
-			value, err := RunJQ(ctx, n.JQ, n.OutputMode, inputs, 1024)
-			if err != nil {
-				return Reply{}, nil, fmt.Errorf("%s: %w", n.ID, err)
-			}
-			values[n.ID] = value
-		case "response":
-			return Reply{Status: n.Status, Headers: n.Headers, Body: inputs["body"]}, calls, nil
+		if n.Type == "forEach" && n.Concurrency > 1 {
+			strides[n.ID] = cmp.Or(n.Retry.MaxAttempts, 1)
 		}
 	}
-	return Reply{}, nil, fmt.Errorf("missing response")
+	var mu sync.Mutex
+	calls := map[string][]Endpoint{}
+	mock := CallFunc(func(ctx context.Context, req CallRequest) (Reply, error) {
+		mu.Lock()
+		index := len(calls[req.Node])
+		calls[req.Node] = append(calls[req.Node], Endpoint{req.Method, req.Path})
+		mu.Unlock()
+		if stride := strides[req.Node]; stride != 0 {
+			index = req.Index*stride + req.Attempt - 1
+		}
+		replies := c.Mocks[req.Node]
+		if index >= len(replies) {
+			if !c.RepeatLast || len(replies) == 0 {
+				return Reply{}, errMock
+			}
+			index = len(replies) - 1
+		}
+		reply := replies[index]
+		if reply.DelayMS < 0 || reply.Status < 100 || reply.Status > 599 {
+			return Reply{}, fmt.Errorf("%w: invalid sample", errMock)
+		}
+		return reply, wait(ctx, time.Duration(min(reply.DelayMS, 10001))*time.Millisecond)
+	})
+	x := Executor{p, mock}
+	reply, err := x.Execute(context.Background(), Request{Endpoint: c.Request, Body: c.RequestBody})
+	return reply, calls, err
 }
 
 func lowerHeaders(headers map[string]string) map[string]string {
@@ -146,7 +137,7 @@ func Test(f *Document[Flow], e *Document[Environment], s *Document[Suite]) error
 		return err
 	}
 	for _, c := range s.Spec.Cases {
-		got, calls, err := p.run(f.Spec.Endpoint, c)
+		got, calls, err := p.run(c)
 		if err != nil {
 			return fmt.Errorf("%s: %w", c.Name, err)
 		}
@@ -157,7 +148,12 @@ func Test(f *Document[Flow], e *Document[Environment], s *Document[Suite]) error
 				return fmt.Errorf("%s: expect.calls.%s.count: got %d, want %d", c.Name, id, len(actual), want.Count)
 			}
 			for _, call := range actual {
-				if call.Method != want.Method || call.Path != want.Path {
+				pathOK := call.Path == want.Path
+				if strings.Contains(want.Path, "{item}") {
+					_, err := matchPath(want.Path, call.Path)
+					pathOK = err == nil
+				}
+				if call.Method != want.Method || !pathOK {
 					return fmt.Errorf("%s: expect.calls.%s method or path mismatch", c.Name, id)
 				}
 			}

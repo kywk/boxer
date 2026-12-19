@@ -1,4 +1,4 @@
-// Package composition implements the B1 aggregate subset of boxer/v1.
+// Package composition implements a validated subset of boxer/v1.
 package composition
 
 import (
@@ -23,9 +23,13 @@ type Document[T Flow | Environment | Suite] struct {
 }
 
 type Flow struct {
-	Endpoint Endpoint
-	Mode     string
-	Nodes    []Node
+	Endpoint      Endpoint
+	Mode          string
+	Upstream      string
+	TimeoutMS     int `yaml:"timeoutMs"`
+	MaxCalls      int `yaml:"maxCalls"`
+	MaxConcurrent int `yaml:"maxConcurrent"`
+	Nodes         []Node
 }
 type Endpoint struct{ Method, Path string }
 type Node struct {
@@ -34,7 +38,30 @@ type Node struct {
 	Status                              int
 	OutputMode                          string `yaml:"outputMode"`
 	After                               []string
-	RequiredEffect                      bool `yaml:"requiredEffect"`
+	Value, Default                      any
+	Then, Else, Fallback                string
+	Cases                               map[string]string
+	Mode, Key                           string
+	Branches                            []string
+	Concurrency                         int
+	MaxItems                            int `yaml:"maxItems"`
+	Schema                              Schema
+	TimeoutMS                           int   `yaml:"timeoutMs"`
+	SuccessStatuses                     []int `yaml:"successStatuses"`
+	Retry                               Retry
+	OnError                             string `yaml:"onError"`
+	RequiredEffect                      bool   `yaml:"requiredEffect"`
+}
+type Retry struct {
+	MaxAttempts         int `yaml:"maxAttempts"`
+	Safe                bool
+	BackoffMS           int `yaml:"backoffMs"`
+	Exponential, Jitter bool
+}
+type Schema struct {
+	Type       string
+	Required   []string
+	Properties map[string]Schema
 }
 type Service struct{ Provider, URL string }
 type Environment struct {
@@ -46,10 +73,12 @@ type Suite struct {
 	Cases                    []Case
 }
 type Case struct {
-	Name    string
-	Request Endpoint
-	Mocks   map[string][]Reply
-	Expect  struct {
+	Name        string
+	Request     Endpoint
+	RequestBody any  `yaml:"requestBody"`
+	RepeatLast  bool `yaml:"repeatLast"`
+	Mocks       map[string][]Reply
+	Expect      struct {
 		Calls map[string]struct {
 			Count        int
 			Method, Path string
