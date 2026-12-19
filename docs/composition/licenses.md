@@ -2,6 +2,8 @@
 
 2026-12-20，基準 `3b9b7d0ea471`，對應 [B7-03](validation.md)。依原始碼、鎖定檔、本機相依快取及官方來源盤點，供內部審查。授權審查及候選產物驗收仍有未確認項，本階段無對外發行。
 
+整合後另有[獨立封裝流程](deployment.md)。以下套件及授權審查針對本頁標示的原始基準，正式發行前須重新核對。
+
 ## 專案與交付範圍
 
 - [README](../../README.md) 與 [ADR 0016](../adr/0016-open-monorepo.md) 選定 Apache-2.0。`git ls-files` 查無 `LICENSE`、`COPYING`、`NOTICE` 等正式授權檔。既有程式、產碼模板、測資及 UI 素材（含 `frontend/public/favicon.svg`）的來源與權利仍待核對。

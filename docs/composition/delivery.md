@@ -2,7 +2,30 @@
 
 [開工入口](spec-design.md) · [批次計畫](implementation-plan.md) · [工作卡](tasks.md) · [驗收與證據格式](validation.md)
 
-## 2026-12-20　B0 開工文件
+## 2026-12-20　整合結果與放行條件
+
+**可在隔離環境試用 C001 雙模式流程。完整第一階段仍有缺口。** 從[快速入門](quickstart.md)開始。下表更新 B0 開工紀錄及後續各案例的基線狀態。未驗證的組合不列入支援矩陣。
+
+| 範圍 | 本輪結論 | 驗證界線 |
+|---|---|---|
+| B1–B2 雙目標 | [同源比對](../../lab/b2/check/run.py)重建 CLI、產生 Go 服務並載入 DB-less Gateway。客戶與保單各收一筆，原上游零筆，回應包含 Alice 和唯一有效保單 P001 | Kong Gateway Enterprise 3.10.0.0 arm64，未套用企業授權。合成上游使用隔離綁定 |
+| B3 代理與 jq | [Gateway](../../lab/b3/gateway/evidence.txt)驗過原生代理、GET 重試、預算與錯綁拒絕。[委派設定](../jq-delegation.md)實際送入 boxer-jq，請求與回應分別追加一次 | 企業 jq 設定遭拒，未證實共存。libjq 整數精度有差異，識別碼請用字串。Kong 節點子集見[支援範圍](../../kong/plugins/boxer/README.md) |
+| B4 共用編輯器 | [瀏覽器五案](../../lab/b4/README.md)及編輯器 12 項檢查通過。無效 YAML 兩個入口皆未啟動 WASM。Manager 已核對含重試的代理圖往返和兩個實例隔離 | 真實 Manager 須另安裝[宿主](../../frontend/manager-integration/README.md)。瀏覽器端使用合成 API。具權限的原子條件回寫待實測 |
+| B5 獨立 Go | Go 1.23.12 下 contracts 全套測試與 CLI 建置通過。產物實測多端點、代理後續請求、快取隔離、失敗處理及遮罩 | 離線依賴取自本機快取。完整空白環境、所有節點跨目標一致性尚待驗證 |
+| B6 受管服務 | Go 1.27.5、PostgreSQL 16.11 Alpine 實測 server 與 kongadmin 全套通過。涵蓋撤權、冪等、漂移拒絕、回滾及補償 | [受管發布](../../server/testing.md)預設關閉。測試中的 Kong API 為替身，CP_ACCEPTED 不保證資料面版本 |
+| B7-01 一致性 | C001 的編輯器 WASM、CLI mock、實機 Gateway 與獨立服務均取得相同業務結果 | 僅此案例。編輯器和 CLI 使用測資，另外兩個目標對合成服務發出實際 HTTP |
+| B7-02 失敗與回復 | [Go 基準](../../lab/b7/README.md)在整合版 2417070 共 108 筆、10 個階段全數符合預期，含逾時、超額、錯誤回應辨識和本機回切 | 只測本機小量負載。Redis 斷線以 RESP2 替身執行。未驗證多節點及正式容量 |
+| B7-03 封裝 | [分套安裝與復原](deployment.md)涵蓋兩個外掛、CLI 與 Manager UI。2417070 四套均完成封裝、SHA-256 校驗與暫存安裝。CLI 為 darwin/arm64，含 boxer-jq-config。另見[授權盤點](licenses.md) | 尚無正式授權檔與完整再散布審查，未對外發行 |
+
+### 放行前的優先工作
+
+1. **執行器**依 B3-03～10 補齊跨目標差異。先處理 HTTP 服務解析、節點種類、提前回應及失敗處理。Go 可執行的圖不保證能產生 Kong 設定。
+2. **編輯器與管理服務**補齊 B4 Live／Hybrid 授權、實際執行軌跡及 B6 資料面版本核對。未取得條件寫入保證時只提供匯出。
+3. **部署與驗收**需補有效 Enterprise 授權、OSS 和 Hybrid 環境。本機查詢官方 Docker Hub library/kong 的 3.10、3.11、3.13 與對應 .0 標籤均回傳 MANIFEST_UNKNOWN，無法據此宣告版本支援。按下方缺口取得證據後才開放正式發行。
+
+
+
+## 2026-12-20　B0 開工文件（歷史快照）
 
 本批只交付規格與範例，未變更執行程式。B0 文件檢查和產品實測分開記錄。舊受管版本仍依[原交付紀錄](../delivery.md)判讀。
 
@@ -38,11 +61,11 @@
 
 ## 2026-12-20　實作基線 `5f65fde`
 
-[驗收矩陣](validation.md)共 35 項。前兩項沿用上方 B0 文件結果，以下追蹤其餘 33 項。**C001 已通過實際 Kong 與產碼 Go 的雙目標比對。** B7 四目標與發行結論待主代理追加。上方批次狀態僅代表開工當時。
+[驗收矩陣](validation.md)共 35 項。前兩項沿用上方 B0 文件結果，以下追蹤其餘 33 項。**C001 已通過實際 Kong 與產碼 Go 的雙目標比對。** 後續整合結果見頁首。上方批次狀態僅代表開工當時。
 
 ### 證據來源與判讀
 
-主代理回報下列三組實測通過。本次只核對程式與既有紀錄，未重跑。表中「通過」僅限明列的變體。「實作」表示可查到程式路徑。右欄均為未驗證範圍，缺功能者須先補實作再驗。歷史 lab 限原紀錄的版本與環境。
+下列三組實測均已通過。表中「通過」僅限明列的變體。「實作」表示可查到程式路徑。右欄均為未驗證範圍，缺功能者須先補實作再驗。歷史 lab 限原紀錄的版本與環境。
 
 | 實測 | 重現入口與範圍 |
 |---|---|
@@ -50,7 +73,7 @@
 | contracts | `cd contracts && go test ./...` 為全套測試入口。下表測試名預設位於 [composition](../../contracts/composition/)，另標示 CLI、產碼器等子套件。Go 執行器的測試不涵蓋瀏覽器或實機 Kong |
 | server | 根目錄執行 [`BOXER_LAB_PG=postgres:16.11-alpine python3 lab/server-tests.py`](../../lab/server-tests.py)。以暫用 PostgreSQL 執行 server 全測，新版只採計 [v2 API](../../server/api_test.go) 與 [Composition 匯出](../../server/composition_test.go)相關斷言 |
 
-三組實測仍需主代理補登各次 runId、時間與時區、實際版本、命令及去識別化附件。此處的基線為檢閱版本，重現入口不代表原始命令逐字紀錄。
+基線以 Git 版本識別。未逐次保存 runId 和原始日誌的執行結果只供本機重現，正式候選版須依驗收表留存完整附件。
 
 ### B1　技術實驗
 
@@ -82,7 +105,7 @@
 | B3-03 | call.go 有七方法與 URL 服務解析。[Kong 收件紀錄](../../lab/b3/gateway/evidence.txt)含 Route、Service 代理、錯綁、旁路及拒絕 Service 聚合 | 補其他四種服務解析、直連與經 Gateway、表單、查詢、動態 URL 零派送及各方法實收 |
 | B3-04 | TestDataFlow、TestMergeModes、TestRuntimeValidation 通過，nodes.go 與 validate.go 可查節點及相依檢查 | 缺提前回應與版本化子流程。補遞迴拒絕、分支副作用、順序、重複鍵與缺值規則 |
 | B3-05 | TestProxy、TestCallPolicy、TestLogAndRecovery 通過，涵蓋代理、呼叫策略與復原 | 補同一 404 在兩來源及指定成功時的對照、處理器失敗次數與完整遮罩錯誤欄位 |
-| B3-06 | call.go、simulate.go 有重試及樣本處理，TestCallPolicy、TestRejectPolicies 通過 | 補逐方法重送資格、退避抖動、Retry-After、分層期限及雙模擬器兩筆 503 要求三次的 repeatLast 對照 |
+| B3-06 | Kong GET 已驗 503 後成功、額度與期限停止。call.go、simulate.go 有重試及樣本處理，TestCallPolicy、TestRejectPolicies 通過 | 補逐方法重送資格、退避抖動、Retry-After、分層期限及雙模擬器兩筆 503 要求三次的 repeatLast 對照 |
 | B3-07 | TestOrderedCollection、TestItemPolicies、TestFailFastSharedResult 通過。Kong 代理 GET 併發峰值 1、2 有紀錄 | 補各目標三種平行及四種逐項策略反序完成、必要失敗後停派與已送副作用清單 |
 | B3-08 | TestFallbackBudget、TestHardStops、TestSharedConcurrency 通過。Kong 拒絕 maxCalls=2 與 maxConcurrent=11 的測試設定 | 補 OAuth 取權杖、內部重試、巢狀與備援共用計數、20／21 零派送邊界。總量、記憶體及 jq 限值待定 |
 | B3-09 | cache.go 與 TestLocalCache、TestRedisAndMock、TestCacheNamespaces 通過相關套件測試 | 補真實多節點 Redis 到期、斷線、刪寫失敗、身分切換、無工作區及共享隔離 |
@@ -94,7 +117,7 @@
 
 | 案例 | 已有證據 | 缺口與重測條件 |
 |---|---|---|
-| B4-01 | [宿主整合](../../frontend/manager-integration/README.md)有同源握手、實例與版本檢查。僅 compose.jq、result.status 可送審，缺安全寫回能力時匯出 | 補 RBAC、強 ETag 與條件 PATCH 的真實雙實例往返、缺來源防覆寫與瀏覽器憑證檢查 |
+| B4-01 | [宿主整合](../../frontend/manager-integration/README.md)有同源握手、實例與版本檢查。可逆的 aggregate 圖僅允許既有 jq 節點的 jq 和 response 節點的 status 送審，缺安全寫回能力時匯出 | 補 RBAC、強 ETag 與條件 PATCH 的真實雙實例往返、缺來源防覆寫與瀏覽器憑證檢查 |
 | B4-02 | Flow.vue、Inspector.vue、document.ts、useHistory.ts 有畫布、引用改名與歷史操作 | 補連接埠篩選、拖放與循環、子圖複製分組、布局復原、jq 定位及 OpenAPI 匯入驗收 |
 | B4-03 | Editor.vue 提供並排操作。B1 實測錯誤原文、定位與最後有效畫布。宿主有衝突檢查 | 補競爭寫入保留兩版、語意錯誤交付阻擋、註解鍵序及雙目標唯讀預覽重驗 |
 | B4-04 | OfflineLab.vue 與 Inspector.vue 有獨立及節點 jq Playground，使用離線 WASM | 補多筆與超限、錯誤位置、耗時大小、明確套用、不可逆 Mapping 及範本逐份建稿 |
@@ -114,11 +137,11 @@
 
 | 案例 | 已有證據 | 缺口與重測條件 |
 |---|---|---|
-| B6-01 | C001 無治理可執行。server v2 測試含跨工作區 404、草稿、版本、部署匯出及 ROLLBACK_EXPORT 稽核 | 補核准版套用、資料面流量、真實回滾與稽核逐筆核對。匯出成功只證明產物可取得 |
+| B6-01 | C001 無治理可執行。server v2 測試含跨工作區 404、草稿、版本、部署匯出及 ROLLBACK_EXPORT 稽核 | 受管發布已驗合成控制面。補真實核准版套用、資料面流量、真實回滾與稽核逐筆核對。匯出成功只證明產物可取得 |
 | B6-02 | Enterprise 3.10.0.0 無授權模式有 P0 Traditional 基線及 B2、B3 DB-less 流量 | 補 OSS、有授權 Enterprise、Hybrid 與其他版本，按組合執行新版安裝、更新、還原及資料面探測 |
 | B6-03 | C001 換綁隔離服務。TestCompositionExport 檢查敏感 YAML，Kong 負例拒絕錯綁與部分超限設定 | 補機密參照輪替、下層僅限縮額度、拒絕後舊版持續回應及部署與稽核掃描 |
 
-### B7　待主代理追加最終結果
+### B7　發行驗收缺口
 
 | 案例 | 可沿用的準備資料 | 尚需候選版證據 |
 |---|---|---|

@@ -1,15 +1,22 @@
-# Boxer B1 原型
+# Boxer 共用編輯器
 
 在 frontend/b1 使用 Node 22.23.1，執行下列命令並開啟 Vite 顯示的本機網址。原型有專用 lockfile 與建置目錄，不載入既有 main、IR 或 API proxy。
 
 ```sh
 npm ci
+sh engine/build.sh
 npm run dev
 ```
 
 [Manager 整合探查與待測項](manager/README.md) · [設計規格](../../docs/composition/editor-spec.md)
 
-## P4 操作與驗證紀錄
+WASM 引擎由相鄰 contracts 模組以 Go 建置，變更後請重跑 engine/build.sh。獨立模式可匯入與下載 YAML，草稿只存於本機。來源選單提供的 Manager 範例用於模擬。實際宿主須另安裝。僅使用合成資料。
+
+[雙模式快速入門](../../docs/composition/quickstart.md) · [實際 WASM 與瀏覽器驗收](../../lab/b4/README.md)
+
+## P4 操作與驗證紀錄（初版歷史）
+
+以下記錄為早期固定圖原型。現行版本支援動態圖、改名及離線執行 jq 與 TestSuite。示範時間軸仍使用固定事件。
 
 prototype/example.yaml 是 [規格範例](../../docs/composition/examples/composition.yaml) 的副本。只支援這四個節點的固定順序與 compose 兩個純量輸入。畫布以來源範圍替換欄值，解除時保留 null 供重接。Mock 使用固定事件與資料，不執行 jq、編譯或發送請求。請勿輸入真實客戶資料。自動儲存含錯誤原文，本機重開錯誤草稿時以原始範例作為有效畫布。
 
