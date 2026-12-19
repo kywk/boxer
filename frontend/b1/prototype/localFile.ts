@@ -1,9 +1,11 @@
 import { inspect } from './document.ts'
 
+const maxYamlMiB = 1
 const extension = /\.ya?ml$/i
 
 export async function readYaml(file: File) {
   if (!extension.test(file.name)) throw Error('請選擇 .yaml 或 .yml 檔案')
+  if (file.size > maxYamlMiB * 1024 * 1024) throw Error(`檔案超過匯入上限 ${maxYamlMiB} MiB`)
   const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
   if (!text.trim()) throw Error('檔案沒有內容')
   const result = inspect(text)

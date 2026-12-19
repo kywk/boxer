@@ -230,7 +230,7 @@ function cancel() {
 
 <template>
   <div class="editor" tabindex="0" @keydown="shortcut">
-    <OfflineLab ref="lab" :source="source" :composition="graph.name" :node="node" :calls="calls" :locked="locked"
+    <OfflineLab ref="lab" :source="source" :composition="graph.name" :node="node" :calls="calls" :locked="locked" :blocked="blocked"
       @apply="change(graph.set(selected,'jq',$event))"/>
     <dialog ref="panel" @click.self="panel?.close()">
       <div class="heading"><b>命令面板</b><button @click="panel?.close()">關閉</button></div>
