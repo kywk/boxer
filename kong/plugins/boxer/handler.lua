@@ -1,4 +1,5 @@
-local validate = require "kong.plugins.boxer.plan"
+local aggregate = require "kong.plugins.boxer.aggregate"
+local validate = aggregate.validate
 local runtime = require "kong.plugins.boxer.runtime"
 local Boxer = { VERSION = "0.6.0", PRIORITY = 10 }
 
@@ -12,13 +13,14 @@ function Boxer:access(conf)
     return kong.response.exit(500, { code = "BOXER_INVALID_CONFIG", requestId = request_id })
   end
 
-  local success, body, status, code = pcall(runtime.execute, plan)
+  local success, body, status, code = pcall(plan.targets and aggregate.execute or runtime.execute, plan)
   if not success then
     return kong.response.exit(500, { code = "BOXER_INTERNAL", requestId = request_id })
   end
   if status then
     return kong.response.exit(status, { code = code, requestId = request_id })
   end
+  if plan.targets then return kong.response.exit(plan.response.status, body, plan.response.headers) end
   local headers = plan.response.headers or {}
   headers["Content-Type"] = "application/json"
   headers["X-Boxer-Plan-Hash"] = conf.plan_hash

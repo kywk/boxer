@@ -1,0 +1,12 @@
+Kong Enterprise 3.10.0.0
+Kong started
+PASS rejected untrusted sandbox origins
+PASS service-less route loaded
+PASS rejected plan
+PASS rejected jq
+PASS rejected path
+PASS rejected customer-api
+PASS rejected Set-Cookie
+GET /customers/C001/overview 200 application/json {"id":"C001","name":"Alice","activePolicies":["P001"]}
+PASS {"customer":1,"origin":0,"overlap":true,"policies":1,"first":"policies"}
+Kong stopped

@@ -1,5 +1,22 @@
 local typedefs = require "kong.db.schema.typedefs"
-local validate = require "kong.plugins.boxer.plan"
+local aggregate = require "kong.plugins.boxer.aggregate"
+local validate = aggregate.validate
+
+local strings = { type="map", keys={type="string"}, values={type="string"} }
+local node = {
+  type="record", fields={
+    { id={type="string", required=true} },
+    { type={type="string", required=true, one_of={"call","jq","response"}} },
+    { service={type="string"} },
+    { method={type="string"} },
+    { path={type="string"} },
+    { inputs=strings },
+    { jq={type="string", len_max=4096} },
+    { outputMode={type="string"} },
+    { status={type="integer"} },
+    { headers=strings },
+  },
+}
 
 return {
   name = "boxer",
@@ -14,12 +31,16 @@ return {
     { config = {
       type = "record",
       fields = {
-        { plan = { type = "string", required = true, len_max = 65536 } },
-        { plan_hash = { type = "string", required = true, len_eq = 64, match = "^[0-9a-f]+$" } },
+        { mode = { type="string", one_of={"aggregate"} } },
+        { path = { type="string" } },
+        { services = strings },
+        { nodes = { type="array", len_min=4, len_max=4, elements=node } },
+        { plan = { type = "string", len_max = 65536 } },
+        { plan_hash = { type = "string", len_eq = 64, match = "^[0-9a-f]+$" } },
       },
       entity_checks = {
         { custom_entity_check = {
-          field_sources = { "plan", "plan_hash" },
+          field_sources = { "plan", "plan_hash", "mode", "path", "services", "nodes" },
           fn = function(conf)
             local plan, err = validate(conf)
             return plan ~= nil, err
