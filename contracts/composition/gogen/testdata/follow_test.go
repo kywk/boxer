@@ -19,7 +19,7 @@ func TestFollow(t *testing.T) {
 	hits := 0
 	handler, err := api.NewFollow(api.Config{Transport: transport(func(r *http.Request) (*http.Response, error) {
 		hits++
-		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Api-Key") != "" {
+		if r.Header.Get("X-Request-ID") != "" || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Api-Key") != "" {
 			t.Fatal("credentials leaked")
 		}
 		status, body := 201, `{"id":"A"}`
@@ -43,7 +43,7 @@ func TestFollow(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest("POST", "/items?a=1&access_token=private", strings.NewReader("{}"))
-	for _, key := range []string{"Authorization", "Cookie", "X-Api-Key"} {
+	for _, key := range []string{"Authorization", "Cookie", "X-Api-Key", "X-Request-ID"} {
 		req.Header.Set(key, "secret")
 	}
 	w := httptest.NewRecorder()

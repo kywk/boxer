@@ -8,22 +8,31 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"{{.Module}}/internal/composition"
 	"{{.Module}}/internal/typed"
 )
 
-func registerFlow(mux *http.ServeMux, cfg Config, spec composition.Flow, services map[string]string) error {
+// WithCacheIdentity is for trusted middleware after authentication.
+// Use a tenant-qualified subject. Never trust client-supplied identity headers.
+func WithCacheIdentity(ctx context.Context, subject string) context.Context {
+	return composition.WithCacheIdentity(ctx, subject)
+}
+
+func registerFlow(mux *http.ServeMux, cfg Config, spec composition.Flow, services map[string]string, env composition.Environment, flowName, envName string) error {
 	if err := configure(cfg, services); err != nil {
 		return err
 	}
-	env := composition.Environment{Services: map[string]composition.Service{}}
+	env.Services = map[string]composition.Service{}
 	for name, base := range services {
 		env.Services[name] = composition.Service{Provider: "url", URL: base}
 	}
 	flow := &composition.Document[composition.Flow]{Spec: spec, Source: typed.Source(spec)}
 	bindings := &composition.Document[composition.Environment]{Spec: env, Source: typed.Source(env)}
+	flow.Metadata.Name = flowName
+	bindings.Metadata.Name = envName
 	allow := func(name, dest string) bool { return dest != "" && services[name] == dest }
 	transport := cfg.Transport
 	if transport == nil {
@@ -55,8 +64,11 @@ func registerFlow(mux *http.ServeMux, cfg Config, spec composition.Flow, service
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
-		for k, v := range c.Headers {
-			req.Header.Set(k, v)
+		// The request ID is for local log correlation only.
+		if !c.Proxy {
+			for k, v := range c.Headers {
+				req.Header.Set(k, v)
+			}
 		}
 		// One transport exchange per executor attempt. Never follow Location.
 		req.Close = true
@@ -111,6 +123,7 @@ func registerFlow(mux *http.ServeMux, cfg Config, spec composition.Flow, service
 		ctx, cancel := context.WithTimeout(r.Context(), time.Duration(timeout)*time.Millisecond)
 		defer cancel()
 		req := composition.Request{Endpoint: composition.Endpoint{Method: r.Method, Path: r.URL.EscapedPath()}}
+		req.Headers = map[string]string{"X-Request-ID": r.Header.Get("X-Request-ID")}
 		if r.Body != nil && r.Body != http.NoBody {
 			data, err := io.ReadAll(io.LimitReader(r.Body, bodyLimit+1))
 			if err != nil || len(data) > bodyLimit {
@@ -147,6 +160,13 @@ func registerFlow(mux *http.ServeMux, cfg Config, spec composition.Flow, service
 		if err != nil || len(data) > bodyLimit || ctx.Err() != nil || reply.Status < 200 {
 			http.Error(w, "invalid result", 502)
 			return
+		}
+		// Validate dynamic onError headers before committing any of them.
+		for k, v := range reply.Headers {
+			if !allowedReplyHeader(k, v) {
+				http.Error(w, "invalid result header", 502)
+				return
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		for k, v := range reply.Headers {
@@ -199,4 +219,17 @@ func numbers(value any) (any, error) {
 		}
 	}
 	return value, nil
+}
+
+func allowedReplyHeader(k, v string) bool {
+	if strings.IndexFunc(v, func(r rune) bool { return r < 32 || r == 127 }) >= 0 {
+		return false
+	}
+	switch http.CanonicalHeaderKey(k) {
+	case "Content-Type":
+		return v == "application/json"
+	case "Accept", "Accept-Language", "Content-Language", "Cache-Control", "X-Request-Id", "X-Trace-Id", "Retry-After", "X-Code":
+		return true
+	}
+	return false
 }

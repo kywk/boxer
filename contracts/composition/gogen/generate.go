@@ -27,12 +27,14 @@ var (
 )
 
 type operation struct {
-	Module, Flow                  string
-	Name, Method, Route, Upstream string
-	Request                       composition.Node
-	Calls                         []composition.Node
-	Services                      map[string]string
-	Query, Response               composition.Node
+	Module, Flow                     string
+	FlowName, Environment, Workspace string
+	Cache                            composition.CacheConfig
+	Name, Method, Route, Upstream    string
+	Request                          composition.Node
+	Calls                            []composition.Node
+	Services                         map[string]string
+	Query, Response                  composition.Node
 }
 
 // Write writes into an existing empty staging directory. The caller authorizes
