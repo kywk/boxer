@@ -1,0 +1,50 @@
+Kong Enterprise 3.10.0.0
+Kong started
+/config 201
+/routes/probe/plugins 200 {"data":[{"route":{"id":"3be50bd8-e068-5a09-8e6c-082202514631"},"consumer_group":null,"instance_name":null,"enabled":true,"partials":null,"id":"0f13c340-1443-58ec-992d-b9daa1843dfe","protocols":["grpc","grpcs","http","https"],"consumer":null,"tags":null,"name":"b1","config":{"nodes":[{"jq":null,"type":"call","inputs":null,"id":"customer","service":"customer-api"},{"jq":".customer","type":"jq","inputs":{"customer":"customer.body"},"id":"compose","service":null}]},"service":null,"updated_at":1797710338,"created_at":1797710338,"ordering":null}],"next":null}
+invalid {"id":"a","type":"bad"}
+/config 400 {"message":"declarative config is invalid: {services={{routes={{plugins={{config={nodes={{type=\"expected one of: call, jq\"}}}}}}}}}}","fields":{"services":[{"routes":[{"plugins":[{"config":{"nodes":[{"type":"expected one of: call, jq"}]}}]}]}]},"name":"invalid declarative configuration","code":14}
+invalid {"id":"a","type":"call"}
+/config 400 {"message":"declarative config is invalid: {services={{routes={{plugins={{config={nodes={\"call requires only service, jq requires only jq\"}}}}}}}}}","fields":{"services":[{"routes":[{"plugins":[{"config":{"nodes":["call requires only service, jq requires only jq"]}}]}]}]},"name":"invalid declarative configuration","code":14}
+invalid {"jq":".","type":"jq","id":"a","service":"x"}
+/config 400 {"message":"declarative config is invalid: {services={{routes={{plugins={{config={nodes={\"call requires only service, jq requires only jq\"}}}}}}}}}","fields":{"services":[{"routes":[{"plugins":[{"config":{"nodes":["call requires only service, jq requires only jq"]}}]}]}]},"name":"invalid declarative configuration","code":14}
+invalid {"jq":".","type":"jq"}
+/config 400 {"message":"declarative config is invalid: {services={{routes={{plugins={{config={nodes={{id=\"required field missing\"}}}}}}}}}}","fields":{"services":[{"routes":[{"plugins":[{"config":{"nodes":[{"id":"required field missing"}]}}]}]}]},"name":"invalid declarative configuration","code":14}
+aggregate 200 {"extra":true} 0/0 -> 0/1
+pre 200 {"pre":true} 0/1 -> 1/1
+post 200 {"origin":{"trace":[]},"extra":true} 1/1 -> 2/2
+text 502 {"blocked":true} 2/2 -> 3/2
+large 502 {"blocked":true} 3/2 -> 4/2
+fail 503 {} 4/2 -> 5/2
+other 200 {"trace":[]} 5/2 -> 6/2
+jq schema [{"request_jq_program":{"type":"string","required":false}},{"request_jq_program_options":{"required":false,"type":"record","fields":[{"compact_output":{"type":"boolean","default":true,"required":true}},{"raw_output":{"type":"boolean","default":false,"required":true}},{"join_output":{"type":"boolean","default":false,"required":true}},{"ascii_output":{"type":"boolean","default":false,"required":true}},{"sort_keys":{"type":"boolean","default":false,"required":true}}],"default":{}}},{"request_if_media_type":{"elements":{"type":"string"},"type":"array","default":["application\/json"],"required":false}},{"response_jq_program":{"type":"string","required":false}},{"response_jq_program_options":{"required":false,"type":"record","fields":[{"compact_output":{"type":"boolean","default":true,"required":true}},{"raw_output":{"type":"boolean","default":false,"required":true}},{"join_output":{"type":"boolean","default":false,"required":true}},{"ascii_output":{"type":"boolean","default":false,"required":true}},{"sort_keys":{"type":"boolean","default":false,"required":true}}],"default":{}}},{"response_if_media_type":{"elements":{"type":"string"},"type":"array","default":["application\/json"],"required":false}},{"response_if_status_code":{"elements":{"between":[100,599],"type":"integer"},"type":"array","default":[200],"required":false}}]
+/config 400 {"message":"declarative config is invalid: {services={{routes={{plugins={[2]={name=\"'jq' is an enterprise only plugin\"}}}}}}}","fields":{"services":[{"routes":[{"plugins":[null,{"name":"'jq' is an enterprise only plugin"}]}]}]},"name":"invalid declarative configuration","code":14}
+B1 access /aggregate
+B1 access /pre
+B1 origin /pre HTTP/1.1 {"pre":true}
+B1 response /pre service while sending to client
+B1 access /post
+B1 origin /post HTTP/1.1 {"trace":[]}
+B1 response /post service while sending to client
+B1 access /text
+B1 origin /text HTTP/1.1 {"trace":[]}
+B1 response /text service while sending to client
+B1 access /large
+B1 origin /large HTTP/1.1 {"trace":[]}
+B1 response /large service while sending to client
+B1 access /fail
+B1 origin /fail HTTP/1.1 {"trace":[]}
+B1 response /fail service while sending to client
+B1 origin /other HTTP/1.1 {"trace":[]}
+Kong stopped
+lrwxrwxrwx 1 kong root 14 Mar 26  2025 /usr/local/kong/lib/libjq.so.1 -> libjq.so.1.0.4
+LuaJIT 2.1.0-20240815
+merge PASS n=1 {"id":"C001","name":"Alice","activePolicies":["P001"]}
+append PASS n=1 {"trace":["req"]}
+many PASS n=2 1 | 2
+zero PASS n=0
+null PASS n=1 null
+array PASS n=1 []
+type PASS n=1 ERROR
+precision DIFF n=1 9007199254740992
+limit PASS n=1 LIMIT
