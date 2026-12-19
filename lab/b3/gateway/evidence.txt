@@ -1,0 +1,18 @@
+Kong Enterprise 3.10.0.0
+Kong started
+PASS rejected upstream=unknown
+PASS rejected maxCalls=2
+PASS rejected maxConcurrent=11
+PASS rejected payload=service_response.body
+PASS rejected sku=missing
+PASS rejected reply=price.body
+PASS rejected id=tax
+PASS rejected method=POST
+PASS rejected jq=input
+PASS rejected multiple jq outputs before proxy
+PASS POST 201 {"status":200,"total":105,"sku":"B7"}
+PASS serial {"orders":1,"gets":2,"peak":1}
+PASS POST 201 {"status":200,"total":105,"sku":"B7"}
+PASS POST 202 {"status":200,"total":105,"sku":"B7"}
+PASS {"orders":3,"gets":6,"peak":2}
+Kong stopped

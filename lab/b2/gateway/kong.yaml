@@ -25,14 +25,18 @@ routes:
                   type: call
                 - id: compose
                   inputs:
+                    expected: request.path.id
                     customer: customer.body
                     policies: policies.body
                   jq: |
-                    {
+                    if .customer.id == .expected and (.customer.name | type == "string")
+                       and (.policies.items | type == "array")
+                       and all(.policies.items[]; (.id | type == "string") and (.active | type == "boolean"))
+                    then {
                       id: .customer.id,
                       name: .customer.name,
                       activePolicies: [.policies.items[] | select(.active == true) | .id]
-                    }
+                    } else error("invalid upstream") end
                   outputMode: single
                   type: jq
                 - headers:

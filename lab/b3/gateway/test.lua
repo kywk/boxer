@@ -1,0 +1,63 @@
+local json = require "cjson"
+local http = require "resty.http"
+local config = json.decode(io.open("/tmp/config.json"):read("*a"))
+local conf = config.services[1].routes[1].plugins[1].config
+local nodes = conf.nodes
+local function apply(status)
+  local r = assert(http.new():request_uri("http://127.0.0.1:8001/config", {
+    method="POST", headers={["Content-Type"]="application/json"}, body=json.encode(config)
+  }))
+  assert(r.status==status, r.body)
+end
+local function reject(t,key,value)
+  local old = t[key]
+  t[key] = value
+  apply(400)
+  t[key] = old
+  print("PASS rejected ",key,"=",value)
+end
+reject(conf,"upstream","unknown")
+reject(conf,"maxCalls",2)
+reject(conf,"maxConcurrent",11)
+reject(nodes[7].inputs,"payload","service_response.body")
+reject(nodes[3].inputs,"sku","missing")
+reject(nodes[5].inputs,"reply","price.body")
+reject(nodes[3],"id","tax")
+reject(nodes[3],"method","POST")
+reject(nodes[7],"jq","input")
+local function submit(status)
+  apply(201)
+  ngx.sleep(0.5)
+  local r = assert(http.new():request_uri("http://127.0.0.1:8000/orders/TW",{
+    method="POST",body='{ "item":"book", "extra":false }',
+    headers={["Content-Type"]="application/json",Authorization="secret",Cookie="secret",["X-API-Key"]="secret"}
+  }))
+  assert(r.status==status,r.status.." "..r.body)
+  if status==502 then
+    assert(json.decode(r.body).code=="BOXER_MAPPING")
+    print("PASS rejected multiple jq outputs before proxy")
+    return
+  end
+  local body=json.decode(r.body)
+  assert(body.sku=="B7" and body.total==105 and body.status==200)
+  print("PASS POST ",status," ",r.body)
+end
+local program = nodes[7].jq
+nodes[7].jq = "1,2"
+submit(502)
+nodes[7].jq = program
+submit(201)
+local serial = assert(http.new():request_uri("http://127.0.0.1:9102/counts")).body
+assert(json.decode(serial).peak==1,serial)
+print("PASS serial ",serial)
+table.remove(nodes,7)
+table.remove(nodes,6)
+nodes[1].status=0
+submit(201)
+nodes[1].status=202
+conf.maxConcurrent=2
+submit(202)
+local raw = assert(http.new():request_uri("http://127.0.0.1:9102/counts")).body
+local c=json.decode(raw)
+assert(c.orders==3 and c.gets==6 and c.peak==2,raw)
+print("PASS ",raw)

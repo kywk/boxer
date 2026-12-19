@@ -20,7 +20,7 @@ function Boxer:access(conf)
   if status then
     return kong.response.exit(status, { code = code, requestId = request_id })
   end
-  if plan.targets then return kong.response.exit(plan.response.status, body, plan.response.headers) end
+  if plan.targets then return kong.response.exit(plan.status, body, {["Content-Type"]="application/json"}) end
   local headers = plan.response.headers or {}
   headers["Content-Type"] = "application/json"
   headers["X-Boxer-Plan-Hash"] = conf.plan_hash
