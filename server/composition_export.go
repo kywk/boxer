@@ -27,6 +27,12 @@ func renderExport(f *composition.Document[composition.Flow], env *composition.Do
 	}
 	defer os.RemoveAll(dir)
 	if err = konggen.Write(dir, f, env); err != nil {
+		// A validated flow can use features unsupported by the Kong target.
+		// Preserve filesystem failures as server errors.
+		var pathErr *os.PathError
+		if !errors.As(err, &pathErr) {
+			return nil, invalid("target")
+		}
 		return nil, err
 	}
 	kong, err := os.ReadFile(filepath.Join(dir, "kong.yaml"))

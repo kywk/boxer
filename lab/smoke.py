@@ -16,7 +16,7 @@ import uuid
 HERE = Path(__file__).resolve().parent
 PLUGIN = HERE.parent / "kong/plugins/boxer"
 KONG = "kong/kong-gateway:3.10.0.0"
-PG = "postgres:16-alpine"
+PG = os.environ.get("BOXER_LAB_PG", "postgres:16-alpine")
 PLAN = '{"planVersion":1,"flowId":"hello","revision":1,"steps":[],"response":{"status":200,"body":{"ok":true}}}'
 RUN = "boxer-" + uuid.uuid4().hex[:12]
 containers = {}
