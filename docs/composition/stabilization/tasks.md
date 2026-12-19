@@ -32,6 +32,7 @@ TL 依 R0 → R1 → R2 → R3 → R4 放行。每卡只有一位主責，先讀
 |---|---|---|
 | R2-01 IR | 讀 Go 與 Lua 規則，改 `contracts/composition/` 內的目標檢查、產碼器與共用測資 | 將每條能力限制對應到目標、欄位、判定位置及正反例。兩個產碼器沿用共同語意檢查，R0 反例必須保留 |
 | R2-02 QA | 等 R2-01。讀 [ADR 0021](../../adr/0021-execution-parity.md) 與 `lab/b2/check/`，改 `lab/` 驗收工具 | 以同份測資跑編輯器、CLI、Gateway、產碼 Go，保存逐目標預期與實收。拒絕案例驗到拒絕點即止，缺環境標未驗證 |
+| R2-03 IR | 獨立缺陷。對照 `kong/plugins/boxer/graph.lua` 的 `parameters`，限改 `contracts/composition/konggen/` 與對應目標測試、測資 | 修正 `konggen.Write` 接受重複路徑參數的問題。endpoint 與每個 Call 各自檢查，僅新增拒絕同一路徑內重複的完整 `{key}` 分段。保留大小寫區別，不改 Go 目標、共用語意驗證、Lua 或其他行為 |
 
 ## R3　分離執行與編輯狀態
 
