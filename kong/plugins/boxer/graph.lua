@@ -153,6 +153,7 @@ end
 
 return function(conf)
   local c = record(conf)
+  if c.service_id and c.mode ~= "proxy" then return nil, "service requires proxy" end
   if c.plan or c.plan_hash then
     for _,key in ipairs({"mode","services","nodes","path","method","upstream","maxConcurrent","maxCalls","timeoutMs"}) do
       if c[key]~=nil then return nil,"mixed plan and graph" end

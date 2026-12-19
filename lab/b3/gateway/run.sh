@@ -13,5 +13,5 @@ printf '%s' "$config" | docker run -i --rm --pull=never --network none \
   cat >/tmp/config.json
   kong version
   kong start
-  resty /lab/test.lua
+  resty /lab/test.lua || { tail -20 /usr/local/kong/logs/error.log; exit 1; }
   kong stop'

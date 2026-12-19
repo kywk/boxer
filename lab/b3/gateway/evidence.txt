@@ -10,9 +10,15 @@ PASS rejected id=tax
 PASS rejected method=POST
 PASS rejected jq=input
 PASS rejected multiple jq outputs before proxy
-PASS POST 201 {"status":200,"total":105,"sku":"B7"}
-PASS serial {"orders":1,"gets":2,"peak":1}
-PASS POST 201 {"status":200,"total":105,"sku":"B7"}
-PASS POST 202 {"status":200,"total":105,"sku":"B7"}
-PASS {"orders":3,"gets":6,"peak":2}
+PASS POST 201 {"sku":"B7","status":200,"total":105}
+PASS serial {"gets":2,"orders":1,"peak":1}
+PASS POST 201 {"sku":"B7","status":200,"total":105}
+PASS POST 202 {"sku":"B7","status":200,"total":105}
+PASS {"gets":6,"orders":3,"peak":2}
+PASS rejected wrong binding
+PASS rejected wrong binding
+PASS service bypass /other
+PASS service bypass /orders/TW
+PASS POST 202 {"sku":"B7","status":200,"total":105}
+PASS rejected service aggregate
 Kong stopped

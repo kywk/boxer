@@ -1,59 +1,72 @@
 _format_version: "3.0"
 services:
-  - name: orders
-    url: http://127.0.0.1:9101
-    retries: 0
-    routes:
-      - name: submit
-        paths: ['~/orders/[^/]+$']
-        methods: [POST]
-        strip_path: false
-        plugins:
-          - name: boxer
-            config:
-              mode: proxy
-              method: POST
-              upstream: orders
-              path: /orders/{region}
-              maxCalls: 3
-              maxConcurrent: 1
-              timeoutMs: 3000
-              services:
-                orders: http://127.0.0.1:9101
-                catalog: http://127.0.0.1:9102
-              nodes:
-                - id: result
-                  type: response
-                  inputs: {body: receipt}
-                - id: receipt
-                  type: jq
-                  outputMode: single
-                  inputs: {order: service_response.body, price: price.body, tax: tax.body, status: price.status}
-                  jq: '{sku:.order.sku, total:(.price + .tax), status:.status}'
-                - id: price
-                  type: call
-                  service: catalog
-                  method: GET
-                  path: /prices/{sku}
-                  inputs: {sku: product}
-                  timeoutMs: 1000
-                - id: tax
-                  type: call
-                  service: catalog
-                  method: GET
-                  path: /tax/{region}
-                  inputs: {region: request.path.region}
-                  after: [product]
-                - id: product
-                  type: jq
-                  inputs: {reply: service_response.body}
-                  outputMode: single
-                  jq: '.reply.sku'
-                - id: forward
-                  type: service_request
-                  inputs: {body: sanitize}
-                - id: sanitize
-                  type: jq
-                  inputs: {payload: request.body}
-                  outputMode: single
-                  jq: '{item:.payload.item}'
+    - name: orders
+      url: http://127.0.0.1:9101
+      retries: 0
+      routes:
+        - methods:
+            - POST
+          name: submit
+          paths:
+            - ~/orders/[^/]+$
+          plugins:
+            - config:
+                maxCalls: 3
+                maxConcurrent: 1
+                method: POST
+                mode: proxy
+                nodes:
+                    - id: result
+                      inputs:
+                        body: receipt
+                      type: response
+                    - id: receipt
+                      inputs:
+                        order: service_response.body
+                        price: price.body
+                        status: price.status
+                        tax: tax.body
+                      jq: '{sku:.order.sku, total:(.price + .tax), status:.status}'
+                      outputMode: single
+                      type: jq
+                    - id: price
+                      inputs:
+                        sku: product
+                      method: GET
+                      path: /prices/{sku}
+                      service: catalog
+                      timeoutMs: 1000
+                      type: call
+                    - after:
+                        - product
+                      id: tax
+                      inputs:
+                        region: request.path.region
+                      method: GET
+                      path: /tax/{region}
+                      service: catalog
+                      type: call
+                    - id: product
+                      inputs:
+                        reply: service_response.body
+                      jq: .reply.sku
+                      outputMode: single
+                      type: jq
+                    - id: forward
+                      inputs:
+                        body: sanitize
+                      type: service_request
+                    - id: sanitize
+                      inputs:
+                        payload: request.body
+                      jq: '{item:.payload.item}'
+                      outputMode: single
+                      type: jq
+                path: /orders/{region}
+                services:
+                    catalog: http://127.0.0.1:9102
+                    orders: http://127.0.0.1:9101
+                timeoutMs: 3000
+                upstream: orders
+              name: boxer
+          strip_path: false

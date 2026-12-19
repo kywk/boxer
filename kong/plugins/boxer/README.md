@@ -11,13 +11,22 @@ Linux Kong Gateway 3.10.0.0 需 ngx.pipe、/usr/bin/prlimit、
 `BOXER_AGGREGATE_SERVICES` 設為邏輯服務名到完整 origin 的 JSON 物件。
 每份圖的 services 須與它完全一致。只接受 HTTPS 或 127.0.0.1 HTTP，
 拒絕重複鍵、帳密、路徑與查詢參數。維運端仍須限制 DNS、網路出口及 Admin API。
-僅支援 Route 綁定。舊 plan 與 plan_hash 不得混用圖設定。
+Route 可綁定舊 plan、aggregate 或 proxy。Service 僅能綁定 proxy，不能同時指定
+Route。舊 plan 與 plan_hash 不得混用圖設定。
 
 參考 lab/b2/gateway/kong.yaml 與 lab/b3/gateway/kong.yaml。Endpoint 攤平為
-method 與 path。aggregate 限 GET。proxy 要求 method 及 upstream 邏輯名，
-以 resty.http 直接呼叫核准的 origin，保留原始路徑及方法，省略 service_request
-時傳送原始 JSON 本文。未轉送 query、客戶端標頭或上游標頭，未經 Kong 原生
-Service 負載平衡、重試及其他代理階段。代理支援 GET、POST、PUT、PATCH、DELETE。
+method 與 path。aggregate 限 GET。proxy 支援 GET、POST、PUT、PATCH、DELETE。
+Service 範圍的方法或路徑未命中時直接放行，未讀取或修改本文。Route 範圍未命中回 400。
+命中後比對 Kong Service 名稱與 upstream、協定、主機及連接埠與核准 origin。
+Service 不加路徑前綴，Route 設 strip_path=false、preserve_host=false。
+Route 層若指定 methods，須只列該方法。請避免其他外掛改寫代理目標或方法。
+
+access 以 kong.service.request 寫入 service_request 本文，省略時保留原本文。
+Kong 原生代理保留 query，移除 Authorization、Cookie、X-API-Key、Accept-Encoding，
+其他標頭依 Kong 設定轉送。response 僅處理本次命中的 Service 回應，檢查緩衝後的
+JSON，再執行追加 GET 與隔離 jq。只有圖中的 call 使用 resty.http。
+請設定 Service retries=0 及適當的連線、讀寫逾時。流程期限跨階段計算，
+無法中斷 Kong 進行中的代理。256 KiB 檢查發生在緩衝後，須另限制上游回應量。
 
 - 以 inputs 和 after 建圖，檢查全圖循環、保留名稱、重複 ID、欄位及引用。只執行 service_request、response 及其依賴，每節點每次請求最多一次。先完成前處理，再代理，最後執行回應所需的節點。未依賴前處理的 GET 在代理後才啟動。
 - 可引用 request.path.參數、request.body、service_response.body、jq 節點 ID、GET 節點的 body 或 status 及其兩欄物件。路徑參數須獨占一段，值限 1–256 個英數、底線、波浪號或連字號。response 僅允許 application/json，代理省略 status 或設 0 沿用上游狀態。

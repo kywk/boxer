@@ -28,11 +28,16 @@ reject(nodes[7],"jq","input")
 local function submit(status)
   apply(201)
   ngx.sleep(0.5)
-  local r = assert(http.new():request_uri("http://127.0.0.1:8000/orders/TW",{
+  local r = assert(http.new():request_uri("http://127.0.0.1:8000/orders/TW?native=1",{
     method="POST",body='{ "item":"book", "extra":false }',
     headers={["Content-Type"]="application/json",Authorization="secret",Cookie="secret",["X-API-Key"]="secret"}
   }))
   assert(r.status==status,r.status.." "..r.body)
+  if status==500 then
+    assert(json.decode(r.body).code=="BOXER_INVALID_CONFIG")
+    print("PASS rejected wrong binding")
+    return
+  end
   if status==502 then
     assert(json.decode(r.body).code=="BOXER_MAPPING")
     print("PASS rejected multiple jq outputs before proxy")
@@ -61,3 +66,29 @@ local raw = assert(http.new():request_uri("http://127.0.0.1:9102/counts")).body
 local c=json.decode(raw)
 assert(c.orders==3 and c.gets==6 and c.peak==2,raw)
 print("PASS ",raw)
+local service = config.services[1]
+local route = service.routes[1]
+service.url = conf.services.catalog
+submit(500)
+service.url = conf.services.orders
+route.methods = {"GET","POST"}
+submit(500)
+service.plugins, route.plugins = route.plugins, nil
+route.paths = {"/"}
+apply(201)
+ngx.sleep(0.5)
+for _,path in ipairs({"/other","/orders/TW"}) do
+  local r = assert(http.new():request_uri("http://127.0.0.1:8000"..path,{
+    method=path=="/other" and "POST" or "GET"
+  }))
+  assert(r.status==200 and json.decode(r.body).pass,r.body)
+  print("PASS service bypass ",path)
+end
+conf.timeoutMs=2999
+submit(202)
+service.plugins[1].config = {
+  mode="aggregate",path="/other",services=conf.services,
+  nodes={{id="result",type="response",status=200,inputs={body="request.body"}}}
+}
+apply(400)
+print("PASS rejected service aggregate")

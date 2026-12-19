@@ -1,0 +1,5 @@
+plugins:
+    - boxer
+services:
+    catalog: http://127.0.0.1:9102
+    orders: http://127.0.0.1:9101

@@ -1,0 +1,12 @@
+apiVersion: boxer/v1
+kind: Environment
+metadata:
+  name: sandbox
+spec:
+  services:
+    orders:
+      provider: url
+      url: http://127.0.0.1:9101
+    catalog:
+      provider: url
+      url: http://127.0.0.1:9102
