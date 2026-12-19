@@ -114,3 +114,31 @@ ALTER TABLE deployments ADD COLUMN IF NOT EXISTS observations jsonb NOT NULL DEF
 ALTER TABLE deployment_events ADD COLUMN IF NOT EXISTS event_id bigint GENERATED ALWAYS AS IDENTITY;
 ALTER TABLE deployment_events ADD COLUMN IF NOT EXISTS observations jsonb NOT NULL DEFAULT '[]';
 CREATE UNIQUE INDEX IF NOT EXISTS deployment_event_cursor ON deployment_events(workspace,event_id);
+
+-- Composition snapshots never enter the legacy plan worker.
+CREATE TABLE IF NOT EXISTS composition_flows (
+    workspace text REFERENCES workspaces, id uuid DEFAULT gen_random_uuid(),
+    yaml text NOT NULL, version bigint NOT NULL DEFAULT 1, editor text NOT NULL,
+    PRIMARY KEY (workspace,id)
+);
+CREATE TABLE IF NOT EXISTS composition_exports (
+    workspace text, flow uuid, revision bigint, source bigint,
+    id uuid NOT NULL DEFAULT gen_random_uuid(), actor text NOT NULL, idem text NOT NULL,
+    preview uuid NOT NULL, yaml text NOT NULL, version bigint NOT NULL,
+    environment text NOT NULL, artifact jsonb NOT NULL, hash text NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    event_id bigint GENERATED ALWAYS AS IDENTITY,
+    PRIMARY KEY (workspace,flow,revision), UNIQUE (workspace,id),
+    UNIQUE (workspace,flow,actor,idem),
+    FOREIGN KEY (workspace,flow) REFERENCES composition_flows,
+    FOREIGN KEY (workspace,flow,source) REFERENCES composition_exports
+);
+CREATE TABLE IF NOT EXISTS composition_previews (
+    workspace text, flow uuid, id uuid DEFAULT gen_random_uuid(),
+    version bigint NOT NULL, revision bigint NOT NULL, source bigint,
+    environment text NOT NULL, hash text NOT NULL,
+    expires_at timestamptz NOT NULL DEFAULT now()+interval '10 minutes',
+    PRIMARY KEY (workspace,flow,id),
+    FOREIGN KEY (workspace,flow) REFERENCES composition_flows,
+    FOREIGN KEY (workspace,flow,source) REFERENCES composition_exports
+);

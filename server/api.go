@@ -118,6 +118,7 @@ func (s *server) routes() http.Handler {
 		})
 	}
 	handle("GET "+root, "", s.listWorkspaces)
+	s.compositionRoutes(handle)
 	s.catalogRoutes(handle)
 	s.adoptionRoutes(handle)
 	for _, method := range []string{"GET", "POST"} {

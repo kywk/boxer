@@ -156,10 +156,16 @@ func (s *server) auditEvents(w http.ResponseWriter, r request) error {
 			}
 		}
 	}
-	return s.list(w, r, `SELECT e.event_id AS cursor,e.recorded_at AS "recordedAt",e.actor,d.flow AS "flowId",
- e.deployment AS "deploymentId",d.revision,d.operation,e.status,e.observations AS nodes
- FROM deployment_events e JOIN deployments d ON (e.workspace,e.deployment)=(d.workspace,d.id)
- WHERE e.workspace=$1 AND ($2='' OR d.flow::text=$2) AND ($3='' OR e.actor=$3)
+	events := `deployment_events e JOIN deployments d ON (e.workspace,e.deployment)=(d.workspace,d.id)`
+	if strings.HasPrefix(r.Pattern, "GET "+compositionRoot+"/") {
+		events = `(SELECT event_id, recorded_at, actor, workspace, id AS deployment, flow, revision,
+ CASE WHEN source IS NULL THEN 'EXPORT' ELSE 'ROLLBACK_EXPORT' END AS operation,
+ 'EXPORTED' AS status, '[]'::jsonb AS observations FROM composition_exports) e`
+	}
+	return s.list(w, r, `SELECT e.event_id AS cursor,e.recorded_at AS "recordedAt",e.actor,flow AS "flowId",
+ e.deployment AS "deploymentId",revision,operation,e.status,e.observations AS nodes
+ FROM `+events+`
+ WHERE e.workspace=$1 AND ($2='' OR flow::text=$2) AND ($3='' OR e.actor=$3)
  AND ($4='' OR e.recorded_at>=nullif($4,'')::timestamptz) AND ($5='' OR e.recorded_at<nullif($5,'')::timestamptz)
  AND ($6=0 OR e.event_id<$6) AND ($7='' OR e.deployment::text=$7)
  ORDER BY e.event_id DESC LIMIT $8`, r.workspace, q.Get("flowId"), q.Get("actor"), q.Get("from"), q.Get("to"), cursor, q.Get("deploymentId"), limit)
