@@ -1,0 +1,6 @@
+apiVersion: boxer/v1
+kind: Environment
+metadata: {name: sandbox}
+spec:
+  services:
+    customer-api: {provider: url, url: "https://customer.example.invalid/a/../b"}

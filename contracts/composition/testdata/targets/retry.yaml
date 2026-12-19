@@ -1,0 +1,9 @@
+apiVersion: boxer/v1
+kind: Composition
+metadata: {name: example}
+spec:
+  mode: aggregate
+  endpoint: {method: GET, path: "/test"}
+  nodes:
+    - {id: fetch, type: call, service: customer-api, path: /data, method: GET, retry: {maxAttempts: 3}}
+    - {id: result, type: response, inputs: {body: fetch.body}, status: 200}

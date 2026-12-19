@@ -1,0 +1,258 @@
+# Static Write decisions only. Gateway graph.lua separately checks paths,
+# destinations and references. In particular, repeated is not deployable.
+# Validate / validateGraph: syntax, excess, missing. Other cases reach:
+# gogen: binding, parameters, cache, node status and header checks.
+# konggen: flow recovery, proxy method, call inputs, raw node fields,
+# jq byte limit, response status and headers, supported node types.
+- id: R0-03
+  variant: baseline
+  flow: ../../../../docs/composition/examples/composition.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  suite: ../../../../docs/composition/examples/tests.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: accept}
+
+- id: R0-01
+  variant: handler
+  flow: handler.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: reject, field: spec.onError.jq}
+
+- id: R0-01
+  variant: syntax
+  flow: syntax.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: reject
+  targets:
+    go: {decision: not-run}
+    kong: {decision: not-run}
+
+- id: R0-02
+  variant: extra
+  flow: extra.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: reject, field: inputs.body, node: customer}
+
+- id: R0-02
+  variant: renamed
+  flow: renamed.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: accept}
+
+- id: R0-02
+  variant: partial
+  flow: partial.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: reject, field: path, node: customer}
+    kong: {decision: reject, field: inputs.body, node: customer}
+
+- id: R2-01
+  variant: proxy
+  flow: proxy.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: accept}
+
+- id: R2-01
+  variant: head
+  flow: head.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: reject, field: endpoint.method}
+
+- id: R2-01
+  variant: early
+  flow: early.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: reject, field: status, node: result}
+    kong: {decision: reject, field: status, node: result}
+
+- id: R2-01
+  variant: empty
+  flow: empty.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: reject, field: status, node: result}
+    kong: {decision: accept}
+
+- id: R2-01
+  variant: upper
+  flow: upper.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: accept}
+
+- id: R2-01
+  variant: language
+  flow: language.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: reject, field: headers, node: result}
+
+- id: R2-01
+  variant: content
+  flow: content.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: reject, field: headers, node: result}
+    kong: {decision: reject, field: headers, node: result}
+
+- id: R2-01
+  variant: unknown-header
+  flow: unknown-header.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: reject, field: headers, node: result}
+    kong: {decision: reject, field: headers, node: result}
+
+- id: R2-01
+  variant: duplicate
+  flow: duplicate.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: reject, field: headers, node: result}
+    kong: {decision: reject, field: headers, node: result}
+
+- id: R2-01
+  variant: post
+  flow: post.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: reject, field: method, node: fetch}
+
+- id: R2-01
+  variant: accept
+  flow: accept.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: reject, field: headers, node: fetch}
+
+- id: R2-01
+  variant: retry
+  flow: retry.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: accept}
+
+- id: R2-01
+  variant: excess
+  flow: excess.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: reject
+  targets:
+    go: {decision: not-run}
+    kong: {decision: not-run}
+
+- id: R2-01
+  variant: recovery
+  flow: recovery.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: reject, field: onError, node: fetch}
+
+- id: R2-01
+  variant: statuses
+  flow: statuses.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: reject, field: successStatuses, node: fetch}
+
+- id: R2-01
+  variant: missing
+  flow: missing.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: reject
+  targets:
+    go: {decision: not-run}
+    kong: {decision: not-run}
+
+- id: R2-01
+  variant: jq4096
+  flow: jq4096.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: accept}
+
+- id: R2-01
+  variant: jq4097
+  flow: jq4097.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: reject, field: jq, node: expr}
+
+- id: R2-01
+  variant: cache
+  flow: cache.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: reject, field: type, node: read}
+
+- id: R2-01
+  variant: remote
+  flow: cache.yaml
+  environment: redis.yaml
+  semantic: accept
+  targets:
+    go: {decision: reject, field: cache, node: read}
+    kong: {decision: reject, field: operation, node: read}
+
+- id: R2-01
+  variant: binding
+  flow: retry.yaml
+  environment: unsafe-url.yaml
+  semantic: accept
+  targets:
+    go: {decision: reject, node: fetch, field: services.customer-api.url}
+    kong: {decision: accept}
+
+- id: R2-01
+  variant: repeated
+  flow: repeated.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: reject, field: endpoint.path}
+    kong: {decision: accept}

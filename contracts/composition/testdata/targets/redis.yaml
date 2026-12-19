@@ -1,0 +1,5 @@
+apiVersion: boxer/v1
+kind: Environment
+metadata: {name: sandbox}
+spec:
+  cache: {backend: redis, address: "cache.invalid:6379"}

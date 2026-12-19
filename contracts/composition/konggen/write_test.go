@@ -41,63 +41,33 @@ func TestWrite(t *testing.T) {
 			t.Fatal(files, err)
 		}
 	}
-	// Keep the last flow distinct so name and route checks cannot mask its error.
-	variant := strings.NewReplacer("customer-overview", "second", "/overview", "/second").Replace(string(data))
-	t.Run("flow recovery", func(t *testing.T) {
-		for _, jq := range []string{"{status: 502, body: .error.node}", "["} {
-			src := strings.Replace(variant, "  mode: aggregate", "  mode: aggregate\n  onError: {jq: \""+jq+"\"}", 1)
-			doc, err := composition.Parse[composition.Flow]("recovery.yaml", []byte(src))
+	// Single-flow decisions live in TestTargetCases. Keep source diagnostics
+	// and the distinct last flow here to exercise project atomicity.
+	for _, tc := range []struct{ variant, file, want string }{
+		{"handler", "recovery.yaml", "recovery.yaml:10:17 [kong]  spec.onError.jq"},
+		{"syntax", "recovery.yaml", "recovery.yaml:10:12 [go]  onError.jq"},
+		{"extra", "body.yaml", "[kong] customer inputs.body"},
+	} {
+		t.Run(tc.variant, func(t *testing.T) {
+			doc, err := composition.Parse[composition.Flow](tc.file, read("../testdata/targets/"+tc.variant+".yaml"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			dir := t.TempDir()
-			err = Write(dir, doc, e)
-			want := "recovery.yaml:10:17 [kong]  spec.onError.jq"
-			if jq == "[" {
-				want = "recovery.yaml:10:12 [go]  onError.jq"
+			if tc.variant == "extra" || tc.variant == "handler" {
+				checkLast(t, doc, tc.want)
 			}
-			if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), ".error.node") {
-				t.Fatalf("want %q, got %v", want, err)
-			}
-			if jq != "[" {
-				checkLast(t, doc, want)
-			}
-			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
-				t.Fatal(files, err)
-			}
-		}
-	})
-	t.Run("call inputs", func(t *testing.T) {
-		for _, path := range []string{"{id}", "prefix{body}", "{body}"} {
-			src := strings.Replace(variant, "/customers/{id}\n", "/customers/"+path+"\n", 1)
-			input := "body: request.path.id"
-			if path == "{id}" {
-				input = "id: request.path.id\n        body: request.body"
-			}
-			src = strings.Replace(src, "id: request.path.id", input, 1)
-			doc, err := composition.Parse[composition.Flow]("body.yaml", []byte(src))
-			if err != nil {
-				t.Fatal(err)
-			}
-			dir := t.TempDir()
-			err = Write(dir, doc, e)
-			if path == "{body}" {
-				if err != nil {
-					t.Fatal(err)
+			if tc.file == "recovery.yaml" {
+				dir := t.TempDir()
+				err = Write(dir, doc, e)
+				if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), ".error.node") {
+					t.Fatalf("want %q, got %v", tc.want, err)
 				}
-				continue
+				if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+					t.Fatal(files, err)
+				}
 			}
-			if err == nil || !strings.Contains(err.Error(), "[kong] customer inputs.body") {
-				t.Fatalf("%s: %v", path, err)
-			}
-			if path == "{id}" {
-				checkLast(t, doc, "[kong] customer inputs.body")
-			}
-			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
-				t.Fatal(files, err)
-			}
-		}
-	})
+		})
+	}
 	dir := t.TempDir()
 	if err := Write(dir, f, e); err != nil {
 		t.Fatal(err)
