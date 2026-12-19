@@ -14,7 +14,6 @@ import (
 
 	"github.com/boxer/contracts/composition"
 	"github.com/boxer/contracts/composition/gogen/internal/typed"
-	"gopkg.in/yaml.v3"
 )
 
 //go:embed internal/typed/source.go
@@ -39,36 +38,17 @@ func writeRuntime(dir string) error {
 	return nil
 }
 
-// Inspect contract fields only. A static JSON value may legitimately have a cache key.
-func rejectCache(source *yaml.Node) error {
-	if source == nil {
-		return nil
-	}
-	var check func(*yaml.Node, string) error
-	check = func(n *yaml.Node, level string) error {
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			key, value := n.Content[i].Value, n.Content[i+1]
-			if level != "document" && strings.Contains(strings.ToLower(key), "cache") {
-				return fmt.Errorf("%s: cache unsupported", key)
-			}
-			if level == "document" && key == "spec" {
-				return check(value, "spec")
-			}
-			if level == "spec" && key == "nodes" {
-				for _, node := range value.Content {
-					if err := check(node, "node"); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		return nil
-	}
-	return check(source.Content[0], "document")
-}
-
 func validatedPlan(f *composition.Document[composition.Flow], e *composition.Document[composition.Environment]) (operation, error) {
 	var empty operation
+	var cache composition.CacheConfig
+	for _, n := range f.Spec.Nodes {
+		if n.Type == "cache" {
+			cache = e.Spec.Cache
+			if (cache.Backend != "" && cache.Backend != "local") || cache.Address != "" || cache.SharedGroup != "" {
+				return empty, fmt.Errorf("%s: unsupported cache configuration (only local without address or sharedGroup)", n.ID)
+			}
+		}
+	}
 	env := *e
 	if env.Source == nil || len(env.Source.Content) == 0 {
 		env.Source = typed.Source(env.Spec)
@@ -95,11 +75,6 @@ func validatedPlan(f *composition.Document[composition.Flow], e *composition.Doc
 	if err := composition.Validate(&flow, &env, allow); err != nil {
 		return empty, err
 	}
-	for _, src := range []*yaml.Node{f.Source, flow.Source} {
-		if err := rejectCache(src); err != nil {
-			return empty, err
-		}
-	}
 	spec := flow.Spec
 	if _, err := parameters(spec.Endpoint.Path); err != nil {
 		return empty, err
@@ -108,7 +83,7 @@ func validatedPlan(f *composition.Document[composition.Flow], e *composition.Doc
 	basic := reflect.DeepEqual(simple, spec)
 	for _, n := range spec.Nodes {
 		switch n.Type {
-		case "static", "set", "call", "jq", "response", "service_request", "validation", "merge", "parallel", "allSettled", "forEach", "branch", "switch":
+		case "cache", "log", "static", "set", "call", "jq", "response", "service_request", "validation", "merge", "parallel", "allSettled", "forEach", "branch", "switch":
 		default:
 			return empty, fmt.Errorf("%s: unsupported node %s", n.ID, n.Type)
 		}
@@ -152,7 +127,8 @@ func validatedPlan(f *composition.Document[composition.Flow], e *composition.Doc
 	if err != nil {
 		return empty, err
 	}
-	return operation{Route: spec.Endpoint.Path, Upstream: spec.Upstream, Services: services, Flow: code}, nil
+	return operation{Route: spec.Endpoint.Path, Upstream: spec.Upstream, Services: services, Flow: code,
+		FlowName: flow.Metadata.Name, Environment: env.Metadata.Name, Workspace: env.Spec.Workspace, Cache: cache}, nil
 }
 
 // Only type names from the contract and quoted data enter generated code.
@@ -173,7 +149,8 @@ func literal(v reflect.Value) (string, error) {
 		}
 		return literal(v.Elem())
 	case reflect.Struct:
-		if v.Type().PkgPath() != reflect.TypeOf(composition.Flow{}).PkgPath() {
+		// Flow.OnError is an anonymous struct in the contract.
+		if v.Type() != reflect.TypeOf(composition.Flow{}.OnError) && v.Type().PkgPath() != reflect.TypeOf(composition.Flow{}).PkgPath() {
 			return "", fmt.Errorf("unsupported literal type %s", t)
 		}
 		for i := 0; i < v.NumField(); i++ {

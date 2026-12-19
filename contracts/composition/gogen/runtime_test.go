@@ -48,11 +48,16 @@ spec:
 	if err != nil || strings.Contains(string(data), "never-ship") || !strings.Contains(string(data), "composition.Retry{") {
 		t.Fatalf("%v %s", err, data)
 	}
-	test, err := os.ReadFile("testdata/follow_test.go")
+	runGenerated(t, dir, "follow_test.go")
+}
+
+func runGenerated(t *testing.T, dir, name string) {
+	t.Helper()
+	test, err := os.ReadFile(filepath.Join("testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(dir, "follow_test.go"), test, 0644); err != nil {
+	if err = os.WriteFile(filepath.Join(dir, name), test, 0644); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("go", "test", "-v", "./...")
@@ -63,4 +68,39 @@ spec:
 		t.Fatalf("%v\n%s", err, out)
 	}
 	t.Logf("%s", out)
+}
+
+func TestGeneratedCacheLogRecovery(t *testing.T) {
+	f, err := composition.Parse[composition.Flow]("cache.yaml", []byte(`apiVersion: boxer/v1
+kind: Composition
+metadata: {name: remember}
+spec:
+  endpoint: {method: GET, path: /remember}
+  mode: aggregate
+  onError: {jq: '{status: 403, headers: {"X-Code": .error.code}, body: .error.node}'}
+  nodes:
+    - {id: audit, type: log, requiredEffect: true, inputs: {payload: request.body}}
+    - {id: key, type: static, value: item}
+    - {id: read, type: cache, operation: get, inputs: {key: key}, onError: fail}
+    - {id: save, type: cache, operation: set, after: [read], inputs: {key: key, value: request.body}, ttlMs: 60000, onError: fail}
+    - {id: result, type: response, after: [save], status: 200, inputs: {body: read.value}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := example[composition.Environment](t, "environment")
+	dir := t.TempDir()
+	e.Spec.Cache = composition.CacheConfig{Backend: "redis", Address: "private.invalid:6379"}
+	if err := Write(dir, "example.org/api", f, e); err == nil || !strings.Contains(err.Error(), "unsupported cache") || strings.Contains(err.Error(), "private.invalid") {
+		t.Fatalf("expected explicit safe rejection, got %v", err)
+	}
+	e.Spec.Cache = composition.CacheConfig{Backend: "local", MaxEntries: 8}
+	unsafe := *f
+	unsafe.Metadata.Name = "unsafe"
+	unsafe.Spec.Endpoint.Path = "/unsafe"
+	unsafe.Spec.OnError.JQ = `{status: 401, headers: {"Set-Cookie": "secret"}, body: "secret"}`
+	if err := WriteProject(dir, "example.org/api", []*composition.Document[composition.Flow]{f, &unsafe}, e); err != nil {
+		t.Fatal(err)
+	}
+	runGenerated(t, dir, "cache_test.go")
 }

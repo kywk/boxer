@@ -18,5 +18,9 @@ func register{{.Name}}(mux *http.ServeMux,cfg Config)error{
  services:=map[string]string{
  {{range $name,$base:=.Services}}{{printf "%q" $name}}:{{printf "%q" $base}},
  {{end}}}
- return registerFlow(mux,cfg,flow,services)
+ env:=composition.Environment{
+ Workspace: {{printf "%q" .Workspace}},
+ Cache: composition.CacheConfig{Backend: {{printf "%q" .Cache.Backend}}, MaxEntries: {{.Cache.MaxEntries}}, Public: {{.Cache.Public}}},
+ }
+ return registerFlow(mux,cfg,flow,services,env,{{printf "%q" .FlowName}},{{printf "%q" .Environment}})
 }
