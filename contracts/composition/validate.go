@@ -36,19 +36,46 @@ func ValidateWithWarnings(flow *Document[Flow], env *Document[Environment], allo
 }
 
 type plan struct {
-	order  []Node
-	unused []Diagnostic
+	flow     Flow
+	services map[string]Service
+	order    []Node
+	unused   []Diagnostic
 }
 
 func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow func(string, string) bool) error {
+	p.flow, p.services = flow.Spec, maps.Clone(env.Spec.Services)
 	spec := flow.Spec
 	src := lookup(flow.Source.Content[0], "spec")
-	if spec.Mode != "aggregate" {
+	if len(spec.Nodes) > 50 || !limit(src, "timeoutMs", spec.TimeoutMS, 10000) || !limit(src, "maxCalls", spec.MaxCalls, 30) || !limit(src, "maxConcurrent", spec.MaxConcurrent, 10) {
+		return problem(flow.File, src, "", "spec", "invalid flow limits")
+	}
+	proxy := spec.Mode == "proxy"
+	requestIndex := -1
+	bind := func(service, id, field string, source *yaml.Node) error {
+		s, exists := env.Spec.Services[service]
+		if !exists || service == "" {
+			return problem(flow.File, source, id, field, "missing environment binding "+service)
+		}
+		binding := lookup(env.Source.Content[0], "spec", "services", service)
+		if s.Provider != "url" {
+			return problem(env.File, lookup(binding, "provider"), id, "services."+service+".provider", "unsupported provider")
+		}
+		u, err := url.Parse(s.URL)
+		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || strings.ContainsAny(s.URL, "?#") || allow == nil || !allow(service, s.URL) {
+			return problem(env.File, lookup(binding, "url"), id, "services."+service+".url", "invalid or unauthorized destination")
+		}
+		return nil
+	}
+	if proxy {
+		if err := bind(spec.Upstream, "", "upstream", lookup(src, "upstream")); err != nil {
+			return err
+		}
+	} else if spec.Mode != "aggregate" || lookup(src, "upstream") != src {
 		return problem(flow.File, lookup(src, "mode"), "", "mode", "unsupported mode")
 	}
 	params, ok := parameters(spec.Endpoint.Path)
-	if spec.Endpoint.Method != "GET" {
-		return problem(flow.File, lookup(src, "endpoint", "method"), "", "endpoint.method", "only GET supported")
+	if spec.Endpoint.Method != "GET" && !(proxy && httpMethod(spec.Endpoint.Method)) {
+		return problem(flow.File, lookup(src, "endpoint", "method"), "", "endpoint.method", "only GET supported for aggregate endpoints")
 	}
 	if !ok {
 		return problem(flow.File, lookup(src, "endpoint"), "", "endpoint", "invalid path")
@@ -69,7 +96,11 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 	}
 	for i, n := range nodes {
 		switch n.ID {
-		case "request", "service_request", "service_response", "response":
+		case "service_request":
+			if n.Type != "service_request" {
+				return fail(i, "id", "reserved name")
+			}
+		case "request", "service_response", "response":
 			return fail(i, "id", "reserved name")
 		}
 		if !identifier.MatchString(n.ID) {
@@ -79,37 +110,154 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 			return fail(i, "id", "duplicate node")
 		}
 		ids[n.ID] = i
+		raw := nodeSource(i)
+		has := func(key string) bool { return lookup(raw, key) != raw }
 		var fields []string
 		switch n.Type {
+		case "static":
+			fields = []string{"value"}
+			if !has("value") || len(n.Inputs) != 0 {
+				return fail(i, "value", "expected literal without inputs")
+			}
+		case "set":
+			if len(n.Inputs) != 1 || n.Inputs["value"] == "" {
+				return fail(i, "inputs.value", "expected value")
+			}
+		case "validation":
+			fields = []string{"schema"}
+			if len(n.Inputs) != 1 || n.Inputs["value"] == "" || !n.Schema.valid() {
+				return fail(i, "schema", "expected value and supported schema")
+			}
+		case "merge", "parallel", "allSettled":
+			fields = []string{"branches"}
+			if n.Type != "allSettled" {
+				fields = append(fields, "mode")
+			}
+			if n.Type == "merge" && n.Mode == "named" {
+				if len(n.Inputs) == 0 || has("branches") {
+					return fail(i, "inputs", "expected named inputs")
+				}
+				break
+			}
+			if len(n.Branches) == 0 || len(n.Inputs) > 0 {
+				return fail(i, "branches", "expected ordered references")
+			}
+			if n.Type == "parallel" && !slices.Contains([]string{"", "all", "allSettled"}, n.Mode) {
+				return fail(i, "mode", "unsupported parallel mode")
+			}
+			if n.Type == "merge" {
+				if !slices.Contains([]string{"object", "array", "byKey"}, n.Mode) {
+					return fail(i, "mode", "unsupported merge mode")
+				}
+				if n.Mode == "byKey" {
+					fields = append(fields, "key")
+					if n.Key == "" {
+						return fail(i, "key", "missing merge key")
+					}
+				}
+			}
+		case "branch", "switch":
+			fields = []string{"jq", "else"}
+			if n.Type == "branch" {
+				fields = append(fields, "then")
+			} else {
+				fields = append(fields, "cases")
+			}
+			if n.Else == "" || n.Type == "branch" && n.Then == "" || n.Type == "switch" && len(n.Cases) == 0 {
+				return fail(i, "else", "missing branch target")
+			}
+			if _, err := compile(n.JQ); err != nil {
+				return fail(i, "jq", err.Error())
+			}
+		case "forEach":
+			fields = []string{"maxItems", "concurrency", "onError"}
+			if !limit(raw, "maxItems", n.MaxItems, 20) || !limit(raw, "concurrency", n.Concurrency, 10) || len(n.Inputs) != 1 || n.Inputs["items"] == "" {
+				return fail(i, "inputs", "expected items and valid forEach limits")
+			}
+			if !slices.Contains([]string{"", "fail", "skip", "default", "settled"}, n.OnError) {
+				return fail(i, "onError", "unsupported item strategy")
+			}
+			if n.OnError == "default" {
+				fields = append(fields, "default")
+				if !has("default") {
+					return fail(i, "default", "missing default")
+				}
+			}
+			if has("jq") {
+				fields = append(fields, "jq")
+				if _, err := compile(n.JQ); err != nil {
+					return fail(i, "jq", err.Error())
+				}
+				break
+			}
+			fallthrough
 		case "call":
-			fields = []string{"service", "method", "path", "requiredEffect"}
-			if n.Method != "GET" {
-				return fail(i, "method", "only GET supported")
+			fields = append(fields, "service", "method", "path", "timeoutMs", "retry", "successStatuses", "headers")
+			if n.Type == "call" {
+				fields = append(fields, "requiredEffect", "onError")
+				switch n.OnError {
+				case "", "fail":
+				case "skip":
+					if n.RequiredEffect {
+						return fail(i, "onError", "required call cannot skip")
+					}
+				case "default":
+					fields = append(fields, "default")
+					if !has("default") {
+						return fail(i, "default", "missing default")
+					}
+				case "branch":
+					fields = append(fields, "fallback")
+					if n.Fallback == "" {
+						return fail(i, "fallback", "missing fallback")
+					}
+				default:
+					return fail(i, "onError", "unsupported error strategy")
+				}
+			}
+			if !httpMethod(n.Method) {
+				return fail(i, "method", "unsupported method")
+			}
+			if !limit(raw, "timeoutMs", n.TimeoutMS, 3000) {
+				return fail(i, "timeoutMs", "invalid timeout")
+			}
+			for _, status := range n.SuccessStatuses {
+				if status < 100 || status > 599 {
+					return fail(i, "successStatuses", "invalid HTTP status")
+				}
+			}
+			r := n.Retry
+			if (has("retry") || r != (Retry{})) && (r.MaxAttempts < 1 || r.MaxAttempts > 3 || r.BackoffMS < 0 || r.BackoffMS > 10000 || r.MaxAttempts > 1 && !r.Safe && !slices.Contains([]string{"GET", "HEAD", "OPTIONS"}, n.Method)) {
+				return fail(i, "retry", "unsafe or invalid retry")
 			}
 			keys, ok := parameters(n.Path)
 			if !ok {
 				return fail(i, "path", "invalid path")
 			}
-			for _, k := range slices.Sorted(maps.Keys(keys)) {
-				if _, ok := n.Inputs[k]; !ok {
-					return fail(i, "inputs."+k, "missing path input")
+			if n.Type == "forEach" {
+				if len(keys) != 1 || !keys["item"] {
+					return fail(i, "path", "expected {item}")
+				}
+			} else {
+				for _, k := range slices.Sorted(maps.Keys(keys)) {
+					if _, ok := n.Inputs[k]; !ok {
+						return fail(i, "inputs."+k, "missing path input")
+					}
+				}
+				for k := range n.Inputs {
+					if !keys[k] && k != "body" {
+						return fail(i, "inputs", "unexpected path input")
+					}
 				}
 			}
-			if len(n.Inputs) != len(keys) {
-				return fail(i, "inputs", "unexpected path input")
+			if err := bind(n.Service, n.ID, "service", lookup(raw, "service")); err != nil {
+				return err
 			}
-			s, exists := env.Spec.Services[n.Service]
-			if !exists || n.Service == "" {
-				return fail(i, "service", "missing environment binding "+n.Service)
+		case "service_request":
+			if !proxy || requestIndex >= 0 || len(n.Inputs) != 1 || n.Inputs["body"] == "" {
+				return fail(i, "inputs", "expected one proxy service_request with body")
 			}
-			binding := lookup(env.Source.Content[0], "spec", "services", n.Service)
-			if s.Provider != "url" {
-				return problem(env.File, lookup(binding, "provider"), n.ID, "services."+n.Service+".provider", "unsupported provider")
-			}
-			u, err := url.Parse(s.URL)
-			if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || strings.ContainsAny(s.URL, "?#") || allow == nil || !allow(n.Service, s.URL) {
-				return problem(env.File, lookup(binding, "url"), n.ID, "services."+n.Service+".url", "invalid or unauthorized destination")
-			}
+			requestIndex = i
 		case "jq":
 			fields = []string{"jq", "outputMode"}
 			switch n.OutputMode {
@@ -126,7 +274,7 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 				return fail(i, "type", "duplicate response")
 			}
 			response = i
-			if n.Status < 100 || n.Status > 599 {
+			if !(proxy && n.Status == 0) && (n.Status < 100 || n.Status > 599) {
 				return fail(i, "status", "invalid HTTP status")
 			}
 			if _, ok := n.Inputs["body"]; !ok {
@@ -138,7 +286,6 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 		default:
 			return fail(i, "type", "unsupported node")
 		}
-		raw := nodeSource(i)
 		for j := 0; j < len(raw.Content); j += 2 {
 			key := raw.Content[j].Value
 			if !slices.Contains([]string{"id", "type", "inputs", "after"}, key) && !slices.Contains(fields, key) {
@@ -155,6 +302,18 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 		state[i] = 1
 		edge := func(field, ref string, control bool) error {
 			id, part, has := strings.Cut(ref, ".")
+			if !control && ref == "request.body" {
+				return nil
+			}
+			if proxy && !control && ref == "service_response.body" {
+				if requestIndex < 0 {
+					return nil
+				}
+				id = nodes[requestIndex].ID
+				has = false
+			} else if j, ok := ids[id]; ok && nodes[j].Type == "service_request" {
+				return fail(i, field, "invalid service_request reference")
+			}
 			if id == "request" && !control && strings.HasPrefix(part, "path.") && params[strings.TrimPrefix(part, "path.")] {
 				return nil
 			}
@@ -170,7 +329,7 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 					return err
 				}
 			}
-			if nodes[j].Type == "response" || (control && has) || (!control && has && !(nodes[j].Type == "call" && (part == "body" || part == "status" || part == "headers"))) {
+			if nodes[j].Type == "response" || (control && has) || (!control && has && !(nodes[j].Type == "call" && (part == "body" || part == "status" || part == "headers" || part == "durationMs" || part == "error" || part == "skipped"))) {
 				return fail(i, field, "invalid reference "+ref)
 			}
 			return nil
@@ -179,6 +338,24 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 			ref := nodes[i].Inputs[key]
 			if err := edge("inputs."+key, ref, false); err != nil {
 				return err
+			}
+		}
+		n := nodes[i]
+		for _, ref := range n.Branches {
+			if err := edge("branches", ref, false); err != nil {
+				return err
+			}
+		}
+		for _, key := range slices.Sorted(maps.Keys(n.Cases)) {
+			if err := edge("cases."+key, n.Cases[key], false); err != nil {
+				return err
+			}
+		}
+		for _, target := range []struct{ field, ref string }{{"then", n.Then}, {"else", n.Else}, {"fallback", n.Fallback}} {
+			if target.ref != "" {
+				if err := edge(target.field, target.ref, false); err != nil {
+					return err
+				}
 			}
 		}
 		for _, ref := range nodes[i].After {
@@ -196,6 +373,11 @@ func (p *plan) validate(flow *Document[Flow], env *Document[Environment], allow 
 			if err := visit(i); err != nil {
 				return err
 			}
+		}
+	}
+	if requestIndex >= 0 && state[requestIndex] == 0 {
+		if err := visit(requestIndex); err != nil {
+			return err
 		}
 	}
 	if err := visit(response); err != nil {
@@ -223,9 +405,12 @@ func ValidateSuite(s *Document[Suite], flow *Document[Flow], env *Document[Envir
 	}
 	calls := map[string]bool{}
 	for _, n := range flow.Spec.Nodes {
-		if n.Type == "call" {
+		if n.Type == "call" || n.Type == "forEach" && n.Service != "" {
 			calls[n.ID] = true
 		}
+	}
+	if flow.Spec.Mode == "proxy" {
+		calls["service_response"] = true
 	}
 	cases := lookup(s.Source.Content[0], "spec", "cases")
 	if len(s.Spec.Cases) == 0 {
@@ -237,6 +422,11 @@ func ValidateSuite(s *Document[Suite], flow *Document[Flow], env *Document[Envir
 			raw = cases.Content[i]
 		}
 		for _, id := range slices.Sorted(maps.Keys(c.Mocks)) {
+			for _, reply := range c.Mocks[id] {
+				if reply.DelayMS < 0 || reply.Status < 100 || reply.Status > 599 {
+					return problem(s.File, lookup(raw, "mocks", id), id, "mocks", "invalid mock response")
+				}
+			}
 			if !calls[id] || len(c.Mocks[id]) == 0 {
 				return problem(s.File, lookup(raw, "mocks", id), id, "mocks", "unknown call or empty mock sequence")
 			}
@@ -251,4 +441,12 @@ func ValidateSuite(s *Document[Suite], flow *Document[Flow], env *Document[Envir
 		}
 	}
 	return nil
+}
+
+func httpMethod(m string) bool {
+	return slices.Contains([]string{"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"}, m)
+}
+
+func limit(raw *yaml.Node, key string, value, max int) bool {
+	return value == 0 && lookup(raw, key) == raw || value > 0 && value <= max
 }
