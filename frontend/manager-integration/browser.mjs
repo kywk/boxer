@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 const id = 'a04296b1-b548-4854-8550-30c3317c3f07'
 const path = '/default/plugins/boxer/' + id + '/update'
-const files = new Map(['host.js','protocol.js','preview/index.html','preview/preview.js'].map(file =>
+const files = new Map(['host.js','graph.js','protocol.js','preview/index.html','preview/preview.js'].map(file =>
   ['/bundle/'+file.replace('preview/','editor/'),new URL(file,import.meta.url)]))
 let reads = 0
 const server = createServer(async (req,res) => {

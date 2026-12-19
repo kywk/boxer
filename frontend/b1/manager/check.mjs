@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {parse} from 'yaml'
+import {parse,stringify} from 'yaml'
 import {composition, changes} from './aggregate.ts'
 import {drafts} from './drafts.ts'
 import {read,save} from '../../manager-integration/protocol.js'
@@ -21,7 +21,7 @@ function create(letter) {
   return {api,context:{workspace:'sales',instanceId,routeId}}
 }
 const a = create('a'), b = create('b')
-let patches = 0, code = 200, drift = false, capability = true
+let patches = 0, code = 200, drift = false, capability = true, weak = false
 globalThis.fetch = async (url,opts) => {
   assert.equal(opts.credentials,'include')
   assert.equal(opts.redirect,'error')
@@ -39,24 +39,78 @@ globalThis.fetch = async (url,opts) => {
     row.updated_at++
     if (drift) row.tags.push('unexpected')
   } else assert.equal(opts.method ?? 'GET','GET')
-  return Response.json(row,{headers:capability ? {'Boxer-Write':'conditional-patch',ETag:'"'+row.updated_at+'"'} : {}})
+  return Response.json(row,{headers:capability ? {'Boxer-Write':'conditional-patch',ETag:(weak?'W/':'')+'"'+row.updated_at+'"'} : {}})
 }
 const open = ({api,context}) => read(api,context,undefined,true)
 const A = await open(a), B = await open(b)
-const source = composition(A,template)
-const original = composition(B,template)
+const source = composition(A)
+const original = composition(B)
 const host = {source:original,writable:true,session:{text:original,update:()=>{}}}
 drafts(host).save(original+'# B')
 drafts(host).save(original)
 assert.equal(drafts(host).read(),original)
-assert.throws(()=>composition({...A,config:{...A.config,extra:null}},template))
-assert.throws(()=>composition({...A,route:{...A.route,methods:['POST']}},template))
+assert.throws(()=>composition({...A,config:{...A.config,extra:null}}))
+assert.throws(()=>composition({...A,route:{...A.route,methods:['POST']}}))
 assert.throws(()=>changes(source,source.replace('/overview','/other')))
 const {diff,nodes} = changes(source,source.replace('status: 200','status: 201'))
 assert.deepEqual(diff,[{field:'result.status',before:200,after:201}])
+// Exercise the generated proxy graph, including forward edges and omitted status.
+const proxy = parse(readFileSync(new URL('../../../lab/b3/gateway/kong.yaml',import.meta.url),'utf8')).services[0].routes[0]
+const c = create('c')
+db.get(c.api).config = proxy.plugins[0].config
+db.set(origin+'routes/'+c.context.routeId,{...proxy,id:c.context.routeId})
+const C = await open(c)
+const doc = parse(composition(C))
+const {services,path,method,...rest} = C.config
+assert.deepEqual(doc.spec,{endpoint:{path,method},...rest})
+assert.equal(C.writable,false)
+await assert.rejects(save(c.api,C,nodes),/匯出/)
+assert.throws(()=>composition({...C,config:{...C.config,upstream:'unknown'}}))
+const cycle = structuredClone(C)
+cycle.config.nodes.find(n=>n.id==='sanitize').after = ['receipt']
+assert.throws(()=>composition(cycle))
+
+// A different aggregate with two jq nodes and a response declared first.
+const dynamic = structuredClone(A)
+dynamic.config = {
+  mode:'aggregate', services:plugins[0].config.services, method:null, upstream:null,
+  path:'/other', timeoutMs:500, maxCalls:1, maxConcurrent:null,
+  nodes:[
+    {id:'reply',type:'response',inputs:{body:'last'},status:200,after:null},
+    {id:'last',type:'jq',inputs:{x:'first'},jq:'.x',outputMode:'first',after:['first']},
+    {id:'first',type:'jq',jq:'"2026-01-01"',outputMode:'array',timeoutMs:null},
+  ],
+}
+dynamic.route.paths = ['~/other$']
+const yaml = composition(dynamic)
+const edited = parse(yaml)
+edited.spec.nodes[0].status = 202
+edited.spec.nodes[2].jq = 'true'
+assert.deepEqual(changes(yaml,stringify(edited)).diff.map(d=>d.field),['reply.status','first.jq'])
+edited.spec.nodes[1].after = []
+assert.throws(()=>changes(yaml,stringify(edited)))
+for (const invalid of [{maxCalls:31},{plan:'mixed'},{services:{a:null}},{services:{a:'https://x@host'}}]) {
+  assert.throws(()=>composition({...dynamic,config:{...dynamic.config,...invalid}}))
+}
+await assert.rejects(save(a.api,A,nodes,undefined,()=>false),/授權/)
+const forged = structuredClone(nodes)
+forged[0].service = 'policy-api'
+await assert.rejects(save(a.api,A,forged),/回寫/)
+weak = true
+assert.equal((await open(a)).writable,false)
+await assert.rejects(save(a.api,A,nodes),/衝突/)
+weak = false
+await assert.rejects(save(a.api,await read(a.api,a.context),nodes),/匯出/)
+const invalid = create('d')
+db.get(invalid.api).config.nodes[0].unknown = null
+const D = await open(invalid)
+assert.equal(D.writable,false)
+assert.throws(()=>composition(D))
+await assert.rejects(save(invalid.api,D,nodes),/匯出/)
+assert.equal(patches,0)
 const saved = await save(a.api,A,nodes)
 assert.equal(saved.config.nodes[3].status,201)
-assert.equal(changes(composition(saved,template),source).diff[0].before,201)
+assert.equal(changes(composition(saved),source).diff[0].before,201)
 await assert.rejects(save(a.api,A,nodes),/衝突/)
 db.get(a.api).tags.push('external')
 await assert.rejects(save(a.api,saved,nodes),/衝突/)
@@ -72,4 +126,4 @@ assert.equal((await read(a.api,a.context)).writable,false)
 capability = false
 await assert.rejects(save(a.api,await open(a),next),/匯出/)
 assert.equal(patches,4)
-console.log('PASS B2 aggregate A 200→201 readback, B cancel unchanged, drift, 403/412, export-only')
+console.log('PASS B3 proxy export, dynamic aggregate, B2 A 200→201 readback, B cancel unchanged, drift, 403/412, export-only')

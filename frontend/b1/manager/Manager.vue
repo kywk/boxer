@@ -1,7 +1,5 @@
 <script setup lang="ts">
 import { shallowRef, onUnmounted } from 'vue'
-import { parse } from 'yaml'
-import example from '../../../lab/b2/gateway/kong.yaml?raw'
 import Editor from '../prototype/Editor.vue'
 import { accepts, channel } from '../../manager-integration/protocol.js'
 import { composition, changes } from './aggregate'
@@ -37,10 +35,13 @@ function receive(event:MessageEvent) {
   host.value = undefined
   if (!data.route) { note.value = '舊版 plan 缺少來源，僅供檢視'; return }
   try {
-    const source = composition(data,parse(example).routes[0])
+    const source = composition(data)
     host.value = {
       id:[data.workspace,data.routeId,instanceId].join('/'), name:data.route.name, source,
-      writable:true, session:{text:data.draft ?? source, update:text => send('draft',{text})},
+      writable:true, session:{text:data.draft ?? source, update:text => {
+        review.value = undefined
+        send('draft',{text})
+      }},
     }
     note.value = data.type === 'saved' ? '已儲存並重讀核對' : '依線上設定重建，服務綁定保持不變'
   } catch { note.value = '無法完整核對來源，僅可匯出設定' }
@@ -54,9 +55,9 @@ function compare() {
   } catch { if (!blocked.value) note.value = '草稿超出支援範圍或格式有誤，請匯出 YAML' }
 }
 function save() {
-  if (busy.value || blocked.value || !snapshot.value.writable || !review.value?.diff.length) return
+  if (busy.value || blocked.value || !snapshot.value.writable || !review.value?.diff.length || review.value.draft !== host.value?.session?.text) return
   busy.value = true
-  send('save',{nodes:review.value.nodes,text:host.value!.session!.text})
+  send('save',{nodes:review.value.nodes,text:review.value.draft})
 }
 function download() {
   const a = document.createElement('a')
@@ -83,7 +84,7 @@ if (parent !== window && instanceId && location.origin !== 'null') {
   </header>
   <section v-if="host && preview" class="preview">
     <p>{{ host.id }}</p>
-    <p>服務綁定不變，註解與版面只留在本頁草稿。B2 固定圖可能拒絕節點修改。</p>
+    <p>服務綁定不變，註解與版面只留在本頁草稿。僅能送審既有 jq 程式與回應狀態碼。</p>
     <pre>{{ JSON.stringify(snapshot.config.services,null,2) }}</pre>
     <div v-if="!review" class="compare"><pre>{{ host.source }}</pre><pre>{{ host.session?.text }}</pre></div>
     <article v-for="row in review?.diff" :key="row.field">
@@ -92,7 +93,7 @@ if (parent !== window && instanceId && location.origin !== 'null') {
     </article>
     <button v-if="snapshot.writable && !blocked && review?.diff.length" class="primary"
       :disabled="busy" @click="save">{{ busy ? '核對中…' : '儲存至此實例…' }}</button>
-    <p v-if="!snapshot.writable">API 未授權條件寫入，請匯出草稿。</p>
+    <p v-if="!snapshot.writable">此實例僅支援預覽與匯出草稿。</p>
   </section>
   <div v-if="host" v-show="!preview">
     <Editor :key="snapshot.version" :host="host" />

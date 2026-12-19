@@ -1,3 +1,4 @@
+import {checkJq, validateGraph} from './graph.js'
 export const channel = 'boxer.manager.v1'
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 
@@ -40,7 +41,7 @@ export async function read(api, context, signal, authorized = false) {
   if (p.name !== 'boxer' || p.id !== context.instanceId || !uuid.test(p.route?.id) ||
       (context.routeId && p.route.id !== context.routeId) || p.service || p.consumer || p.consumer_group ||
       !Number.isSafeInteger(p.updated_at)) throw Error('實例、綁定或設定格式不符')
-  if (p.config?.mode === 'aggregate') {
+  if (['aggregate','proxy'].includes(p.config?.mode)) {
     const routeURL = new URL(api)
     routeURL.pathname = routeURL.pathname.replace(/plugins\/[^/]+$/, 'routes/' + p.route.id)
     const response = await fetch(routeURL, { credentials:'include', redirect:'error', cache:'no-store', signal })
@@ -48,13 +49,18 @@ export async function read(api, context, signal, authorized = false) {
     const route = await response.json()
     if (route.id !== p.route.id) throw Error('Route 綁定不符')
     const etag = res.headers.get('ETag')
-    const writable = authorized && /^"[^"\s]+"$/.test(etag) &&
+    let verified = false
+    try {
+      validateGraph(aggregate(p.config), route)
+      verified = true
+    } catch { /* Preserve unrecognized settings for JSON export only. */ }
+    const writable = verified && p.config.mode === 'aggregate' && authorized === true && /^"[^"\s]+"$/.test(etag) &&
       res.headers.get('Boxer-Write') === 'conditional-patch'
-    const version = await digest(canonical({p, route, etag}))
+    const version = await digest(canonical({api:String(api), p, route, etag}))
     return { ...context, routeId:route.id, route, version, etag, config:p.config,
       source:null, writable, plugin:p }
   }
-  if (['mode','path','services','nodes'].some(key => p.config?.[key] != null) ||
+  if (['mode','path','services','nodes','method','upstream','timeoutMs','maxCalls','maxConcurrent'].some(key => p.config?.[key] != null) ||
       typeof plan !== 'string' || typeof plan_hash !== 'string' || !/^[a-f0-9]{64}$/.test(plan_hash)) throw Error('執行計畫格式不符')
   const hash = await digest(plan)
   if (hash !== plan_hash || JSON.parse(plan)?.planVersion !== 1) throw Error('執行計畫版本或雜湊不符')
@@ -77,19 +83,25 @@ export function canonical(value) {
 export function aggregate(config) {
   const compact = (record, nullable) => Object.fromEntries(Object.entries(record)
     .filter(([key,value]) => value !== null || !nullable.includes(key)))
-  return { ...compact(config, ['plan','plan_hash']), nodes:config.nodes.map(node =>
-    compact(node, ['service','method','path','inputs','jq','outputMode','status','headers'])) }
+  return { ...compact(config, ['plan','plan_hash','method','upstream','timeoutMs','maxCalls','maxConcurrent']), nodes:config.nodes.map(node =>
+    compact(node, ['service','method','path','inputs','jq','outputMode','status','headers','after','timeoutMs'])) }
 }
 
-export async function save(api, baseline, nodes, signal) {
+export async function save(api, baseline, nodes, signal, authorized = () => true) {
   if (!baseline.writable || !baseline.route || !baseline.plugin || !Array.isArray(nodes)) throw Error('此實例僅供匯出')
   const {workspace, instanceId, routeId} = baseline
   const context = {workspace, instanceId, routeId}
+  nodes = structuredClone(nodes)
   const current = await read(api, context, signal, true)
   if (!current.writable || current.version !== baseline.version) throw Error('版本衝突，請返回並重新開啟')
   const config = aggregate(current.config)
-  checkNodes(nodes, config.nodes)
-  config.nodes = nodes
+  if (!checkNodes(nodes, config.nodes).length) throw Error('沒有差異')
+  if (!authorized()) throw Error('授權或實例已變更')
+  // Copy only reviewed scalars into the freshly fetched graph.
+  config.nodes.forEach((node,i) => {
+    if (node.type === 'jq') node.jq = nodes[i].jq
+    if (node.type === 'response') node.status = nodes[i].status
+  })
   const res = await fetch(api, {
     method:'PATCH', credentials:'include', redirect:'error', signal,
     headers:{'Content-Type':'application/json', 'If-Match':current.etag},
@@ -109,11 +121,18 @@ export async function save(api, baseline, nodes, signal) {
 
 export function checkNodes(nodes, original) {
   const expected = structuredClone(original)
-  const jq = nodes[2]?.jq
-  const status = nodes[3]?.status
-  if (typeof jq !== 'string' || !jq.trim() || new TextEncoder().encode(jq).length > 4096 ||
-      !Number.isInteger(status) || status < 200 || status > 599) throw Error('請核對 jq 與狀態碼')
-  expected[2].jq = jq
-  expected[3].status = status
-  if (canonical(nodes) !== canonical(expected)) throw Error('僅支援原始四節點結構')
+  const diff = []
+  if (!Array.isArray(nodes) || nodes.length !== expected.length) throw Error('節點數量已變更')
+  expected.forEach((node,i) => {
+    const key = node.type === 'jq' ? 'jq' : node.type === 'response' ? 'status' : null
+    if (!key) return
+    const before = node[key], after = nodes[i][key]
+    if (before === after) return
+    if (key === 'jq') checkJq(after)
+    else if (!Number.isInteger(after) || after < 200 || after > 599) throw Error('請核對狀態碼')
+    node[key] = after
+    diff.push({field:node.id+'.'+key,before,after})
+  })
+  if (canonical(nodes) !== canonical(expected)) throw Error('僅能回寫既有 jq 與回應狀態碼')
+  return diff
 }

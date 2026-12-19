@@ -1,4 +1,4 @@
-import { accepts, channel, endpoint, read, save, target } from './protocol.js'
+import { aggregate, checkNodes, accepts, channel, endpoint, read, save, target } from './protocol.js'
 
 const assets = new URL('.', import.meta.url)
 const base = new URL('../', assets).pathname
@@ -48,7 +48,7 @@ function sync() {
       baseline = snapshot
       status.textContent = (changed ? '線上版本或綁定已變更，請重新確認。' : '') +
         'Boxer · ' + snapshot.workspace + ' · Route ' + snapshot.routeId +
-        ' · ' + (snapshot.route ? 'aggregate · ' + (snapshot.writable ? '可預覽儲存' : '僅可匯出') :
+        ' · ' + (snapshot.route ? snapshot.config.mode + ' · ' + (snapshot.writable ? '可預覽儲存' : '僅可匯出') :
           snapshot.config.plan_hash.slice(0, 12) + ' · 缺少 YAML 來源，僅供檢視') +
         (window.K_CONFIG.RBAC === 'off' ? '（Manager 未啟用 RBAC）' : '')
       if (expand && !changed) show(snapshot)
@@ -95,17 +95,21 @@ function sync() {
       if (!sent || saving || !snapshot.route || data.version !== snapshot.version) return
       if (data.type === 'draft' && typeof data.text === 'string') draft = {version:data.version, text:data.text}
       if (data.type !== 'save' || !snapshot.writable) return
-      if (!authorized()) {
-        send('failed', {message:'Manager 授權已變更，請重新開啟'})
-        return
-      }
-      if (!window.confirm('確認更新 Boxer 實例 ' + snapshot.instanceId + ' 的節點設定？')) {
-        send('cancel')
+      if (!authorized() || typeof data.text !== 'string' || draft?.version !== snapshot.version || draft.text !== data.text) {
+        send('failed', {message:'Manager 授權或草稿已變更，請重新開啟'})
         return
       }
       saving = back.disabled = true
       try {
-        snapshot = await save(api(), snapshot, data.nodes, timeout())
+        const diff = checkNodes(data.nodes, aggregate(snapshot.config).nodes)
+        if (!diff.length || !window.confirm('確認更新 Boxer 實例 ' + snapshot.instanceId +
+            ' 的節點設定？\n' + JSON.stringify(diff,null,2))) {
+          send('cancel')
+          return
+        }
+        const url = api()
+        snapshot = await save(url, snapshot, data.nodes, timeout(),
+          () => active() && modal === dialog && authorized() && api().href === url.href)
         baseline = snapshot
         draft = {version:snapshot.version, text:data.text}
         if (active()) {
