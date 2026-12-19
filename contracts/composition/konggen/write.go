@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
-	"strings"
 
 	"github.com/boxer/contracts/composition"
 	"gopkg.in/yaml.v3"
@@ -104,20 +102,6 @@ func WriteProject(dir string, flows []*flow, e *environment) error {
 	return writeYAML(dir, "dependencies.yaml", map[string]any{"plugins": []string{"boxer"}, "services": deps})
 }
 
-func field(n *yaml.Node, key string) *yaml.Node {
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		if n.Content[i].Value == key {
-			return n.Content[i+1]
-		}
-	}
-	return n
-}
-
-func unsupported(f *flow, at *yaml.Node, id, name, reason string) error {
-	return &composition.Diagnostic{File: f.File, Line: at.Line, Column: at.Column,
-		Target: "kong", Node: id, Field: name, Reason: reason}
-}
-
 func configuration(f *flow, e *environment, deps map[string]string) (map[string]any, error) {
 	// Preserve omitted status and the original YAML field spelling.
 	var source struct {
@@ -127,10 +111,8 @@ func configuration(f *flow, e *environment, deps map[string]string) (map[string]
 		return nil, err
 	}
 	spec := f.Spec
-	src := field(f.Source.Content[0], "spec")
-	if spec.OnError.JQ != "" {
-		return nil, unsupported(f, field(field(src, "onError"), "jq"), "", "spec.onError.jq",
-			"unsupported flow error handler, use a target that supports recovery")
+	if err := validateTarget(f, source.Spec.Nodes); err != nil {
+		return nil, err
 	}
 	// Gateway compares every route against the same project allowlist.
 	services := deps
@@ -141,52 +123,15 @@ func configuration(f *flow, e *environment, deps map[string]string) (map[string]
 		}
 	}
 	if spec.Mode == "proxy" {
-		switch spec.Endpoint.Method {
-		case "POST", "GET", "PUT", "PATCH", "DELETE":
-		default:
-			return nil, fmt.Errorf("unsupported proxy method")
-		}
 		config["upstream"] = spec.Upstream
 		config["method"] = spec.Endpoint.Method
 		services[spec.Upstream] = e.Spec.Services[spec.Upstream].URL
 	}
-	for i, n := range spec.Nodes {
-		switch n.Type {
-		case "call":
-			if n.Method != "GET" || len(n.Headers) > 0 {
-				return nil, fmt.Errorf("node %s: unsupported call method or headers", n.ID)
-			}
-			// Lua binds inputs only to complete path segments.
-			parts := strings.Split(n.Path, "/")
-			for key := range n.Inputs {
-				if !slices.Contains(parts, "{"+key+"}") {
-					node := field(src, "nodes").Content[i]
-					return nil, unsupported(f, field(field(node, "inputs"), key), n.ID, "inputs."+key,
-						"expected a full path parameter, check the call path and request body")
-				}
-			}
+	for _, n := range spec.Nodes {
+		if n.Type == "call" {
 			services[n.Service] = e.Spec.Services[n.Service].URL
-		case "jq":
-			if len(n.JQ) > 4096 {
-				return nil, fmt.Errorf("node %s: unsupported jq mode or size", n.ID)
-			}
-		case "service_request":
-		case "response":
-			if n.Status != 0 && n.Status < 200 || len(n.Headers) > 0 && (len(n.Headers) != 1 || n.Headers["Content-Type"] != "application/json") {
-				return nil, fmt.Errorf("node %s: unsupported response", n.ID)
-			}
-		default:
-			return nil, fmt.Errorf("node %s: unsupported type %s", n.ID, n.Type)
-		}
-		for field := range source.Spec.Nodes[i] {
-			switch field {
-			case "id", "type", "service", "method", "path", "inputs", "jq", "outputMode", "status", "headers", "after", "timeoutMs", "retry":
-			default:
-				return nil, fmt.Errorf("node %s: unsupported field %s", n.ID, field)
-			}
 		}
 	}
-
 	return config, nil
 }
 

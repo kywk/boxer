@@ -4,7 +4,6 @@ package gogen
 import (
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 
@@ -12,10 +11,7 @@ import (
 	"github.com/itchyny/gojq"
 )
 
-var (
-	modulePath = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$`)
-	segment    = regexp.MustCompile(`^([A-Za-z0-9_~-][A-Za-z0-9_.~-]*|\{[A-Za-z][A-Za-z0-9_]*\})$`)
-)
+var modulePath = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$`)
 
 type operation struct {
 	Module, Flow                     string
@@ -132,26 +128,6 @@ func register(mux *http.ServeMux, pattern string) (err error) {
 	return nil
 }
 
-func parameters(path string) (map[string]bool, error) {
-	keys := map[string]bool{}
-	if !strings.HasPrefix(path, "/") {
-		return nil, fmt.Errorf("expected absolute path")
-	}
-	for _, s := range strings.Split(path[1:], "/") {
-		if !segment.MatchString(s) {
-			return nil, fmt.Errorf("unsupported path segment")
-		}
-		if s[0] == '{' {
-			key := s[1 : len(s)-1]
-			if keys[key] {
-				return nil, fmt.Errorf("duplicate path parameter")
-			}
-			keys[key] = true
-		}
-	}
-	return keys, nil
-}
-
 func plan(f composition.Flow, e composition.Environment) (op operation, err error) {
 	if f.Mode == "proxy" {
 		return planProxy(f, e)
@@ -225,21 +201,6 @@ func plan(f composition.Flow, e composition.Environment) (op operation, err erro
 	return op, nil
 }
 
-func binding(e composition.Environment, name string) (string, error) {
-	svc := e.Services[name]
-	u, err := url.Parse(svc.URL)
-	if svc.Provider != "url" || err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(svc.URL, "?#") {
-		return "", fmt.Errorf("%s: missing URL binding", name)
-	}
-	for _, part := range strings.Split(u.EscapedPath(), "/") {
-		value, err := url.PathUnescape(part)
-		if err != nil || value == "." || value == ".." || strings.ContainsAny(value, "/\\%") {
-			return "", fmt.Errorf("%s: unsafe URL binding", name)
-		}
-	}
-	return strings.TrimRight(svc.URL, "/"), nil
-}
-
 func checkQuery(n composition.Node) error {
 	q, err := gojq.Parse(n.JQ)
 	if err != nil {
@@ -249,10 +210,6 @@ func checkQuery(n composition.Node) error {
 		return fmt.Errorf("%s: cannot compile jq", n.ID)
 	}
 	return nil
-}
-
-func jsonStatus(status int) bool {
-	return status >= 200 && status <= 599 && status != 204 && status != 205 && status != 304
 }
 
 func planProxy(f composition.Flow, e composition.Environment) (op operation, err error) {
