@@ -101,3 +101,32 @@ func TestProjectRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectErrorOrderPreservesOutput(t *testing.T) {
+	e := example[composition.Environment](t, "environment")
+	e.Spec.Services["original"] = composition.Service{Provider: "url", URL: "https://example.invalid"}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "handler.go")
+	if err := os.WriteFile(path, []byte("existing"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	a, b := proxyFlow(), proxyFlow()
+	b.File = "other.yaml"
+	check := func(want string, flows ...*composition.Document[composition.Flow]) {
+		t.Helper()
+		err := WriteProject(dir, "example.org/api", flows, e)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want %q, got %v", want, err)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+			t.Fatalf("unexpected output %v %v", entries, err)
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != "existing" {
+			t.Fatalf("changed output %q %v", data, err)
+		}
+	}
+	check("other.yaml (update-customer, flow 1): route conflict", a, b, nil)
+	b.Spec.Endpoint.Method = "PATCH"
+	check("handler name conflict with update.yaml (update-customer, flow 0)", a, b, nil)
+	check("output directory must be empty", a)
+}

@@ -2,24 +2,15 @@
 package gogen
 
 import (
-	"bytes"
-	"embed"
 	"fmt"
-	"go/format"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
-	"text/template"
 
 	"github.com/boxer/contracts/composition"
 	"github.com/itchyny/gojq"
 )
-
-//go:embed *.tmpl
-var sources embed.FS
 
 var (
 	modulePath = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$`)
@@ -58,43 +49,42 @@ type project struct {
 // WriteProject validates all operations before writing the standalone module.
 // As with Write, the caller authorizes bindings and publishes the staging dir.
 func WriteProject(dir, module string, flows []*composition.Document[composition.Flow], e *composition.Document[composition.Environment]) error {
+	proj, err := planProject(module, flows, e)
+	if err != nil {
+		return err
+	}
+	return writeProject(dir, proj)
+}
+
+func planProject(module string, flows []*composition.Document[composition.Flow], e *composition.Document[composition.Environment]) (project, error) {
 	if !modulePath.MatchString(module) || strings.Contains(module, "..") || strings.Contains(module+"/", "./") {
-		return fmt.Errorf("invalid module path")
+		return project{}, fmt.Errorf("invalid module path")
 	}
 	if len(flows) == 0 || e == nil {
-		return fmt.Errorf("flows and environment required")
+		return project{}, fmt.Errorf("flows and environment required")
 	}
 	proj := project{Module: module}
-	mux := http.NewServeMux()
-	names := map[string]string{"router": "NewRouter"}
-	origins := map[string]string{}
+	conflicts := projectConflicts{
+		names:   map[string]string{"router": "NewRouter"},
+		origins: make(map[string]string),
+	}
 	for i, f := range flows {
 		if f == nil {
-			return fmt.Errorf("flow %d is nil", i)
+			return project{}, fmt.Errorf("flow %d is nil", i)
 		}
 		source := fmt.Sprintf("%s (%s, flow %d)", f.File, f.Metadata.Name, i)
 		op, err := validatedPlan(f, e)
-		op.Module = module
 		if err != nil {
-			return fmt.Errorf("%s: %w", source, err)
+			return project{}, fmt.Errorf("%s: %w", source, err)
 		}
+		op.Module = module
 		op.Method = f.Spec.Endpoint.Method
-		pattern := op.Method + " " + op.Route
-		if err := register(mux, pattern); err != nil {
-			return fmt.Errorf("%s: route conflict: %w (sources %v)", source, err, origins)
-		}
-		origins[pattern] = source
 		for _, part := range words.FindAllString(f.Metadata.Name, -1) {
 			op.Name += strings.ToUpper(part[:1]) + part[1:]
 		}
-		if op.Name == "" {
-			return fmt.Errorf("%s: invalid operation name", source)
+		if err := conflicts.check(op, source); err != nil {
+			return project{}, err
 		}
-		key := strings.ToLower(op.Name)
-		if prev, ok := names[key]; ok {
-			return fmt.Errorf("%s: handler name conflict with %s", source, prev)
-		}
-		names[key] = source
 		proj.Operations = append(proj.Operations, op)
 		if op.Flow != "" {
 			proj.HasRuntime = true
@@ -104,70 +94,28 @@ func WriteProject(dir, module string, flows []*composition.Document[composition.
 			proj.HasAggregate = true
 		}
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
+	return proj, nil
+}
+
+type projectConflicts struct {
+	mux            http.ServeMux
+	names, origins map[string]string
+}
+
+func (c *projectConflicts) check(op operation, source string) error {
+	pattern := op.Method + " " + op.Route
+	if err := register(&c.mux, pattern); err != nil {
+		return fmt.Errorf("%s: route conflict: %w (sources %v)", source, err, c.origins)
 	}
-	if len(entries) != 0 {
-		return fmt.Errorf("output directory must be empty")
+	c.origins[pattern] = source
+	if op.Name == "" {
+		return fmt.Errorf("%s: invalid operation name", source)
 	}
-	tmpl, err := template.New("").Funcs(template.FuncMap{
-		"parts": func(path string) []string { return strings.Split(path[1:], "/") },
-		"param": func(s string) string {
-			if strings.HasPrefix(s, "{") {
-				return s[1 : len(s)-1]
-			}
-			return ""
-		},
-		"key":  func(s string) string { return strings.TrimPrefix(s, "request.path.") },
-		"call": func(s string) string { return strings.TrimSuffix(s, ".body") },
-	}).ParseFS(sources, "*.tmpl")
-	if err != nil {
-		return err
+	key := strings.ToLower(op.Name)
+	if prev, ok := c.names[key]; ok {
+		return fmt.Errorf("%s: handler name conflict with %s", source, prev)
 	}
-	if err = os.MkdirAll(filepath.Join(dir, "cmd/server"), 0755); err != nil {
-		return err
-	}
-	write := func(name, source string, value any) error {
-		var buf bytes.Buffer
-		if err := tmpl.ExecuteTemplate(&buf, source+".tmpl", value); err != nil {
-			return err
-		}
-		data := buf.Bytes()
-		if strings.HasSuffix(name, ".go") {
-			formatted, err := format.Source(data)
-			if err != nil {
-				return fmt.Errorf("format %s: %w", name, err)
-			}
-			data = formatted
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0644); err != nil {
-			return err
-		}
-		return nil
-	}
-	for _, name := range []string{"go.mod", "go.sum", "handler.go", "cmd/server/main.go"} {
-		if err := write(name, filepath.Base(name), proj); err != nil {
-			return err
-		}
-	}
-	if proj.HasRuntime {
-		if err := writeRuntime(dir); err != nil {
-			return err
-		}
-		if err := write("runtime.go", "runtime.go", proj); err != nil {
-			return err
-		}
-	}
-	for _, op := range proj.Operations {
-		source := "operation.go"
-		if op.Flow != "" {
-			source = "flow.go"
-		}
-		if err := write("flow_"+strings.ToLower(op.Name)+"_handler.go", source, op); err != nil {
-			return err
-		}
-	}
+	c.names[key] = source
 	return nil
 }
 
