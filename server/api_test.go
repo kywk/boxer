@@ -152,6 +152,53 @@ func TestManagement(t *testing.T) {
 	call(404, "POST", flow+"/tests", test, "")
 	call(403, "POST", flow+"/deployments", nil, "")
 	exec("UPDATE memberships SET role='Admin' WHERE actor='test'")
+	// Exercise v2 with the same session and isolated schema.
+	{
+		const collection = compositionRoot + "/demo/flows"
+		var item struct{ FlowID string }
+		data := object{"yaml": sampleComposition}
+		read(call(201, "POST", collection, data, ""), &item)
+		f := collection + "/" + item.FlowID
+		call(404, "GET", flows+"/"+item.FlowID+"/draft", nil, "")
+		call(404, "GET", compositionRoot+"/private/flows/"+item.FlowID+"/draft", nil, "")
+		call(422, "POST", f+"/validate", object{"draftVersion": 1, "target": "kong"}, "")
+		validate := object{"draftVersion": 1, "target": exportTarget}
+		var preview struct{ PreviewID string }
+		read(call(200, "POST", f+"/validate", validate, ""), &preview)
+		submit := object{"previewId": preview.PreviewID}
+		publish := f + "/deployments"
+		exec("UPDATE memberships SET role='Developer' WHERE actor='test'")
+		call(403, "POST", publish, submit, "first")
+		exec("UPDATE memberships SET role='Admin' WHERE actor='test'")
+		var first, again deployment
+		result := call(201, "POST", publish, submit, "first")
+		read(result, &first)
+		read(call(201, "POST", publish, submit, "first"), &again)
+		if first != again || first.Status != "EXPORTED" || first.Revision != 1 {
+			t.Fatal(first, again)
+		}
+		call(409, "POST", publish, submit, "duplicate")
+		call(200, "GET", result.Header().Get("Location"), nil, "")
+		call(404, "GET", base+"/deployments/"+first.ID, nil, "")
+		read(call(200, "POST", f+"/validate", validate, ""), &preview)
+		draft := f + "/draft"
+		edited := object{"yaml": strings.Replace(sampleComposition, "service: customers", "service: unknown", 1)}
+		call(200, "PUT", draft, edited, etag(1))
+		call(412, "PUT", draft, data, etag(1))
+		call(409, "POST", publish, object{"previewId": preview.PreviewID}, "stale")
+		call(422, "POST", f+"/validate", object{"draftVersion": 2, "target": exportTarget}, "")
+		read(call(200, "POST", f+"/validate", object{"sourceRevision": 1, "target": exportTarget}, ""), &preview)
+		submit["previewId"] = preview.PreviewID
+		call(409, "POST", publish, submit, "first")
+		read(call(201, "POST", publish, submit, "rollback"), &again)
+		if again.Revision != 2 || !strings.Contains(call(200, "GET", draft, nil, "").Body.String(), "service: unknown") {
+			t.Fatal("rollback overwrote draft")
+		}
+		if !strings.Contains(call(200, "GET", compositionRoot+"/demo/audit-events?deploymentId="+again.ID, nil, "").Body.String(), "ROLLBACK_EXPORT") {
+			t.Fatal("missing export event")
+		}
+	}
+
 	call(200, "GET", path, nil, "")
 	session = ""
 
