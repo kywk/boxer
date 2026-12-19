@@ -207,7 +207,7 @@ func TestManagement(t *testing.T) {
 			t.Fatal("missing export event")
 		}
 		t.Run("managed", func(t *testing.T) {
-			writes, drift, unhealthy := syntheticGraph(t)
+
 			original := s.gateway
 			s.gateway = "https://gateway.example.test"
 			defer func() { s.gateway = original }()
@@ -216,31 +216,95 @@ func TestManagement(t *testing.T) {
 			read(call(201, "POST", collection, data, ""), &managed)
 			path := collection + "/" + managed.FlowID
 			validate := object{"target": "kong", "draftVersion": 1}
-			read(call(200, "POST", path+"/validate", validate, ""), &preview)
-			submit := object{"previewId": preview.PreviewID}
+			submit := object{}
+			refresh := func() {
+				read(call(200, "POST", path+"/validate", validate, ""), &preview)
+				submit["previewId"] = preview.PreviewID
+			}
 			publish := path + "/deployments"
+			// A separate connection must see the committed fence during each write.
+			observer, err := sql.Open("postgres", dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer observer.Close()
+			observer.SetMaxOpenConns(1)
+			if _, err = observer.Exec("SET search_path TO " + schema); err != nil {
+				t.Fatal(err)
+			}
+			observe := func(flow string) func() {
+				return func() {
+					var fenced bool
+					err := observer.QueryRow(`SELECT count(*)=1 AND NOT pg_try_advisory_xact_lock(hashtextextended('demo',0))
+ FROM composition_exports WHERE workspace='demo' AND flow=$1 AND status='APPLYING'`, flow).Scan(&fenced)
+					if err != nil || !fenced {
+						t.Errorf("expected committed APPLYING under workspace lock: %v", err)
+					}
+				}
+			}
+			g := syntheticGraph(t, observe(managed.FlowID))
+			audit := func(flow string, revision int64, status, plugin string, httpStatus int) deployment {
+				t.Helper()
+				var events []struct {
+					deployment
+					Actor, Operation string
+					Nodes            []kongadmin.Observation
+				}
+				read(call(200, "GET", compositionRoot+"/demo/audit-events?flowId="+flow, nil, ""), &events)
+				if int64(len(events)) != revision {
+					t.Fatalf("flow %s: %d audit rows, want %d", flow, len(events), revision)
+				}
+				if revision == 0 {
+					return deployment{}
+				}
+				e := events[0]
+				if e.Flow != flow || e.Revision != revision || e.Actor != "test" || e.Operation != "PUBLISH" || e.Status != status {
+					t.Fatalf("unexpected audit: %+v", e)
+				}
+				if httpStatus == 0 && len(e.Nodes) != 0 || httpStatus != 0 && (len(e.Nodes) != 1 || e.Nodes[0].Status != "OBSERVED" || e.Nodes[0].HTTP != httpStatus) {
+					t.Fatalf("unexpected observations: %+v", e.Nodes)
+				}
+				route := "rid"
+				if status == "FAILED" {
+					route = ""
+				}
+				var ok bool
+				err := db.QueryRow(`SELECT id=$1 AND status=$2 AND route_id=$3 AND plugin_id=$4 AND preview=$5
+ FROM composition_exports WHERE workspace='demo' AND flow=$6 AND revision=$7`, e.ID, status, route, plugin, submit["previewId"], flow, revision).Scan(&ok)
+				if err != nil || !ok {
+					t.Fatalf("unexpected export for %+v: %v", e, err)
+				}
+				return e.deployment
+			}
+			refresh()
+			exec("UPDATE composition_previews SET expires_at=now() WHERE id=$1", preview.PreviewID)
+			call(409, "POST", publish, submit, "expired")
+			refresh()
 			exec("UPDATE memberships SET role='Developer' WHERE actor='test'")
 			call(403, "POST", publish, submit, "managed")
 			exec("UPDATE memberships SET role='Admin' WHERE actor='test'")
 			t.Setenv("BOXER_COMPOSITION_KONG_ENABLED", "")
 			call(422, "POST", publish, submit, "managed")
 			t.Setenv("BOXER_COMPOSITION_KONG_ENABLED", "1")
-			if writes.Load() != 0 {
-				t.Fatal("premature write")
-			}
-			unhealthy.Store(true)
+			audit(managed.FlowID, 0, "", "", 0)
+			g.expect(t)
+			const patch = "PATCH /routes/rid"
+			const put = "PUT /plugins/pid"
+			const attach = "POST /routes/rid/plugins"
+			g.unhealthy.Store(true)
 			read(call(201, "POST", publish, submit, "isolate"), &first)
-			if first.Status != "ISOLATED" || writes.Load() != 4 {
-				t.Fatal(first, writes.Load())
+			g.expect(t, "POST /routes", attach, patch, "probe", patch)
+			if first != audit(managed.FlowID, 1, "ISOLATED", "pid", 502) {
+				t.Fatal(first)
 			}
-			unhealthy.Store(false)
-			read(call(200, "POST", path+"/validate", validate, ""), &preview)
-			submit["previewId"] = preview.PreviewID
+			g.unhealthy.Store(false)
+			refresh()
 			result := call(201, "POST", publish, submit, "managed")
 			read(result, &first)
 			read(call(201, "POST", publish, submit, "managed"), &again)
-			if first != again || first.Status != "CP_ACCEPTED" || writes.Load() != 5 {
-				t.Fatal(first, again, writes.Load())
+			g.expect(t, patch, "probe")
+			if first != again || first != audit(managed.FlowID, 2, "CP_ACCEPTED", "pid", 200) {
+				t.Fatal(first, again)
 			}
 			if !strings.Contains(call(200, "GET", result.Header().Get("Location"), nil, "").Body.String(), "OBSERVED") {
 				t.Fatal("missing observation")
@@ -248,29 +312,70 @@ func TestManagement(t *testing.T) {
 			edited := strings.Replace(sampleComposition, "id: result", "id: changed", 1)
 			call(200, "PUT", path+"/draft", object{"yaml": edited}, etag(1))
 			validate["draftVersion"] = 2
-			read(call(200, "POST", path+"/validate", validate, ""), &preview)
-			submit["previewId"] = preview.PreviewID
-			drift.Store(true)
+			refresh()
+			g.drift.Store(true)
 			call(409, "POST", publish, submit, "update")
-			if writes.Load() != 5 {
-				t.Fatal("wrote over drift")
+			g.expect(t)
+			var count int
+			if err := db.QueryRow("SELECT count(*) FROM composition_exports WHERE flow=$1", managed.FlowID).Scan(&count); err != nil || count != 2 {
+				t.Fatal("drift changed exports", count, err)
 			}
-			drift.Store(false)
+			g.drift.Store(false)
 			call(201, "POST", publish, submit, "update")
 			read(call(200, "POST", path+"/validate", object{"target": "kong", "sourceRevision": 2}, ""), &preview)
 			submit["previewId"] = preview.PreviewID
 			read(call(201, "POST", publish, submit, "restore"), &again)
-			if again.Revision != 4 || writes.Load() != 7 || !strings.Contains(call(200, "GET", compositionRoot+"/demo/audit-events?deploymentId="+again.ID, nil, "").Body.String(), "ROLLBACK") {
+			g.expect(t, put, "probe", put, "probe")
+			if again.Revision != 4 || !strings.Contains(call(200, "GET", compositionRoot+"/demo/audit-events?deploymentId="+again.ID, nil, "").Body.String(), "ROLLBACK") {
 				t.Fatal("missing rollback")
 			}
-			unhealthy.Store(true)
-			read(call(200, "POST", path+"/validate", validate, ""), &preview)
-			submit["previewId"] = preview.PreviewID
+			g.unhealthy.Store(true)
+			refresh()
 			read(call(201, "POST", publish, submit, "unhealthy"), &again)
-			if again.Status != "COMPENSATED" || writes.Load() != 9 {
-				t.Fatal(again, writes.Load())
+			g.expect(t, put, "probe", put)
+			if again != audit(managed.FlowID, 5, "COMPENSATED", "pid", 502) {
+				t.Fatal(again)
 			}
-			call(200, "POST", path+"/validate", validate, "")
+			refresh()
+			// The candidate succeeds but restoring the previous plugin fails.
+			g.failOnCall(3)
+			call(503, "POST", publish, submit, "restore-fails")
+			read(call(201, "POST", publish, submit, "restore-fails"), &again)
+			if again != audit(managed.FlowID, 6, "UNKNOWN", "pid", 502) {
+				t.Fatal(again)
+			}
+			call(409, "POST", path+"/validate", validate, "")
+			g.expect(t, put, "probe", put)
+
+			// A fresh route allows injection between staging and plugin creation.
+
+			read(call(201, "POST", collection, data, ""), &managed)
+			g = syntheticGraph(t, observe(managed.FlowID))
+			path = collection + "/" + managed.FlowID
+			publish = path + "/deployments"
+			validate["draftVersion"] = 1
+			refresh()
+			// Revoke at commit so only the apply transaction sees the changed role.
+			exec(`CREATE FUNCTION revoke_publish() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN UPDATE memberships SET role='Developer' WHERE actor=NEW.actor AND workspace=NEW.workspace;
+ RETURN NEW; END $$;
+ CREATE CONSTRAINT TRIGGER revoke_publish AFTER INSERT ON composition_exports
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION revoke_publish()`)
+			call(403, "POST", publish, submit, "revoked")
+			exec("DROP TRIGGER revoke_publish ON composition_exports")
+			exec("UPDATE memberships SET role='Admin' WHERE actor='test'")
+			audit(managed.FlowID, 1, "FAILED", "", 0)
+			g.expect(t)
+
+			refresh()
+			g.failOnCall(2)
+			call(503, "POST", publish, submit, "partial")
+			read(call(201, "POST", publish, submit, "partial"), &again)
+			if again != audit(managed.FlowID, 2, "UNKNOWN", "", 0) {
+				t.Fatal(again)
+			}
+			call(409, "POST", path+"/validate", validate, "")
+			g.expect(t, "POST /routes", attach)
 		})
 
 	}

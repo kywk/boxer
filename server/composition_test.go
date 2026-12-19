@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -70,12 +71,42 @@ spec:
 	}
 }
 
+type graphStub struct {
+	drift, unhealthy atomic.Bool
+	mu               sync.Mutex
+	calls            []string
+	failAt           int
+}
+
+func (g *graphStub) failOnCall(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.failAt = n
+}
+
+func (g *graphStub) record(call string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.calls = append(g.calls, call)
+	return len(g.calls) == g.failAt
+}
+
+func (g *graphStub) expect(t *testing.T, want ...string) {
+	t.Helper()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !slices.Equal(g.calls, want) {
+		t.Fatalf("control plane writes and probes = %v, want %v", g.calls, want)
+	}
+	g.calls = nil
+	g.failAt = 0
+}
+
 // Simulate isolated Admin and proxy endpoints. The proxy intentionally has
 // no legacy hash header, even on a successful request.
-func syntheticGraph(t *testing.T) (*atomic.Int32, *atomic.Bool, *atomic.Bool) {
+func syntheticGraph(t *testing.T, beforeWrite func()) *graphStub {
 	t.Helper()
-	var writes atomic.Int32
-	var drift, unhealthy atomic.Bool
+	g := new(graphStub)
 	routes, plugins := []object{}, []object{}
 	var mu sync.Mutex
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -83,7 +114,13 @@ func syntheticGraph(t *testing.T) (*atomic.Int32, *atomic.Bool, *atomic.Bool) {
 		defer mu.Unlock()
 		var v object
 		if r.Method != "GET" {
-			writes.Add(1)
+			if beforeWrite != nil {
+				beforeWrite()
+			}
+			if g.record(r.Method + " " + r.URL.Path) {
+				w.WriteHeader(503)
+				return
+			}
 			if json.NewDecoder(r.Body).Decode(&v) != nil {
 				w.WriteHeader(400)
 				return
@@ -101,7 +138,7 @@ func syntheticGraph(t *testing.T) (*atomic.Int32, *atomic.Bool, *atomic.Bool) {
 			routes[0]["paths"] = v["paths"]
 			enc.Encode(routes[0])
 		case "GET /routes/rid/plugins":
-			if drift.Load() {
+			if g.drift.Load() {
 				enc.Encode(object{"data": []object{}})
 				return
 			}
@@ -120,7 +157,8 @@ func syntheticGraph(t *testing.T) (*atomic.Int32, *atomic.Bool, *atomic.Bool) {
 		if r.Host != "graph.example.test" || r.URL.Path != "/overview/C001" || r.Header.Get("Kong-Admin-Token") != "" {
 			t.Error("incorrect probe")
 		}
-		if unhealthy.Load() {
+		g.record("probe")
+		if g.unhealthy.Load() {
 			w.WriteHeader(502)
 		}
 	}))
@@ -129,11 +167,11 @@ func syntheticGraph(t *testing.T) (*atomic.Int32, *atomic.Bool, *atomic.Bool) {
 	t.Setenv("BOXER_KONG_PROBES", proxy.URL)
 	t.Setenv("BOXER_KONG_TOKEN", "synthetic")
 	t.Setenv("BOXER_COMPOSITION_KONG_HOST", "graph.example.test")
-	return &writes, &drift, &unhealthy
+	return g
 }
 
 func TestKongPreview(t *testing.T) {
-	writes, _, _ := syntheticGraph(t)
+	g := syntheticGraph(t, nil)
 	read := func(path string) string {
 		t.Helper()
 		b, err := os.ReadFile(path)
@@ -164,9 +202,7 @@ func TestKongPreview(t *testing.T) {
 				t.Fatal(err)
 			}
 			raw, err := renderExport(f, env)
-			if writes.Load() != 0 {
-				t.Fatal("preview wrote to Kong Admin")
-			}
+			g.expect(t)
 			if tc.mode == "" {
 				if err != invalid("target") || raw != nil {
 					t.Fatalf("expected target error without preview, got %v (%d bytes)", err, len(raw))
