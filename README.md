@@ -1,4 +1,10 @@
-# Boxer 地端 API 聚合編輯器
+# Boxer API 組合編輯器
+
+新版以同一份 YAML 設計流程，目標為標準 Kong 外掛與可獨立建置的 Go 服務。目前交付 B0 開工文件，尚未完成新版產品驗收。
+
+[系統規格](docs/composition/spec-design.md) · [架構圖](docs/composition/architecture.md) · [批次計畫](docs/composition/implementation-plan.md) · [任務分工](docs/composition/tasks.md) · [交付進度](docs/composition/delivery.md)
+
+## 目前可試用的受管版本（D0–D6）
 
 平台管理員在 Kong 節點安裝一次共用 Lua 外掛。工作區開發人員在獨立的 Boxer 編輯器選取端點、組裝已核准的 API 並模擬回應。發布人員確認差異後將計畫綁到指定 Route。線上流量由 Kong 執行，管理服務離線時仍可使用已生效的版本。
 
@@ -99,4 +105,4 @@ curl "http://localhost:9090/api/user/?userId=42"
 
 ## License
 
-Private
+全專案（含管理服務）預定採用 Apache License 2.0。待完成既有程式與相依套件的授權檢查後再加入正式授權文件。

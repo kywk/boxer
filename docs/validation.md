@@ -1,5 +1,7 @@
 # Boxer 系統驗收與維運基線
 
+新版雙模式產品另須通過[四個執行目標的共同驗收](composition-runtime.md)。下列案例保留為既有受管版本基線。
+
 [交付批次](implementation-plan.md) · [編輯器 E01–10](editor-spec.md) · [執行語意 RT01–09](runtime-spec.md)
 
 以下是待執行案例，每批以「通過、未通過、未驗證」回報。模擬器只證明合約，Gateway 行為須用實際 Enterprise 節點驗收。測試只使用合成資料與隔離環境。

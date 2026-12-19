@@ -1,0 +1,15 @@
+apiVersion: boxer/v1
+kind: Environment
+metadata:
+  name: sandbox
+spec:
+  services:
+    customer-api:
+      provider: url
+      url: https://customer.example.invalid
+    policy-api:
+      provider: url
+      url: https://policy.example.invalid
+  kong:
+    plugins:
+      jq: boxer-jq

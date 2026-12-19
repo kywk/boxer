@@ -1,5 +1,7 @@
 # Boxer 分批實作計畫與任務分工
 
+本頁記錄既有 D0–D6。新版 B0–B7 見[雙模式分批計畫](composition/implementation-plan.md)。
+
 [規格入口](spec-design.md) · [驗收案例](validation.md) · [架構圖](architecture.md)
 
 六波程式已整合，現階段僅供隔離試用。各波提交、實測與放行缺口見[交付紀錄](delivery.md)。以下保留原始放行條件。勾選代表該項已達成，未勾選含部分完成及待企業環境驗證項目。

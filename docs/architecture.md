@@ -1,5 +1,7 @@
 # Boxer 架構與流程圖
 
+本頁描述原受管架構。新版請見[雙模式架構與流程圖](composition/architecture.md)。
+
 [系統規格](spec-design.md) · [管理介面](control-plane-spec.md) · [執行規格](runtime-spec.md)
 
 ## 1. 部署邊界
