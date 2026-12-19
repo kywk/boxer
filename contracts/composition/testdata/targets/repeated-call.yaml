@@ -1,0 +1,18 @@
+apiVersion: boxer/v1
+kind: Composition
+metadata:
+  name: customer-overview
+spec:
+  endpoint:
+    method: GET
+    path: /customers/{id}/overview
+  mode: aggregate
+  nodes:
+    - id: customer
+      type: call
+      service: customer-api
+      method: GET
+      path: /customers/{id}/{id}
+      inputs:
+        id: request.path.id
+    - {id: result, type: response, inputs: {body: customer.body}, status: 200}

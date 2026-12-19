@@ -1,5 +1,5 @@
 # Static Write decisions only. Gateway graph.lua separately checks paths,
-# destinations and references. In particular, repeated is not deployable.
+# destinations and references.
 # Validate / validateGraph: syntax, excess, missing. Other cases reach:
 # gogen: binding, parameters, cache, node status and header checks.
 # konggen: flow recovery, proxy method, call inputs, raw node fields,
@@ -255,4 +255,13 @@
   semantic: accept
   targets:
     go: {decision: reject, field: endpoint.path}
-    kong: {decision: accept}
+    kong: {decision: reject, field: endpoint.path}
+
+- id: R2-03
+  variant: repeated-call
+  flow: repeated-call.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: reject, node: customer, field: path}
+    kong: {decision: reject, node: customer, field: path}

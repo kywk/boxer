@@ -9,6 +9,21 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// Match graph.lua parameters: only whole segments count, scoped to one path.
+func repeatedParameter(parts []string) bool {
+	seen := map[string]bool{}
+	for _, part := range parts {
+		if part == "" || parameter.FindString(part) != part {
+			continue
+		}
+		if seen[part] {
+			return true
+		}
+		seen[part] = true
+	}
+	return false
+}
+
 // Check typed values and raw field presence before collecting dependencies.
 func validateTarget(f *flow, raw []map[string]any) error {
 	spec := f.Spec
@@ -24,6 +39,9 @@ func validateTarget(f *flow, raw []map[string]any) error {
 			return fmt.Errorf("unsupported proxy method")
 		}
 	}
+	if repeatedParameter(strings.Split(spec.Endpoint.Path, "/")) {
+		return unsupported(f, field(field(src, "endpoint"), "path"), "", "endpoint.path", "duplicate path parameter")
+	}
 	for i, n := range spec.Nodes {
 		switch n.Type {
 		case "call":
@@ -32,6 +50,10 @@ func validateTarget(f *flow, raw []map[string]any) error {
 			}
 			// Lua binds inputs only to complete path segments.
 			parts := strings.Split(n.Path, "/")
+			if repeatedParameter(parts) {
+				node := field(src, "nodes").Content[i]
+				return unsupported(f, field(node, "path"), n.ID, "path", "duplicate path parameter")
+			}
 			for key := range n.Inputs {
 				if !slices.Contains(parts, "{"+key+"}") {
 					node := field(src, "nodes").Content[i]

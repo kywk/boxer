@@ -155,7 +155,7 @@ func checkTarget(t *testing.T, dir string, want expectation, err error) {
 	reasons := map[string][]string{
 		"endpoint.method": {"unsupported proxy method"},
 		"endpoint.path":   {"duplicate path parameter"},
-		"path":            {"unsupported path segment"},
+		"path":            {"unsupported path segment", "duplicate path parameter"},
 		"method":          {"unsupported call method or headers"},
 		"headers":         {"unsupported call method or headers", "unsupported response", "unsupported content type", "invalid header", `unsupported header "X-Other"`},
 		"status":          {"unsupported JSON status", "unsupported response"},

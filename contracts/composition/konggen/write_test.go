@@ -126,3 +126,9 @@ func TestWriteGatewayRetry(t *testing.T) {
 		t.Fatalf("gateway fixture differs from generated configuration:\n%s", got)
 	}
 }
+
+func TestRepeatedParameterBoundaries(t *testing.T) {
+	if repeatedParameter(strings.Split("/x/x/{id}/{ID}/prefix{id}/{id}suffix", "/")) {
+		t.Fatal("only identical whole parameter segments should count as duplicates")
+	}
+}
