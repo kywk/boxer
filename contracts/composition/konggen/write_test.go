@@ -30,9 +30,22 @@ func TestWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkLast := func(t *testing.T, last *flow, want string) {
+		t.Helper()
+		dir := t.TempDir()
+		err := WriteProject(dir, []*flow{f, last}, e)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want %q, got %v", want, err)
+		}
+		if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+			t.Fatal(files, err)
+		}
+	}
+	// Keep the last flow distinct so name and route checks cannot mask its error.
+	variant := strings.NewReplacer("customer-overview", "second", "/overview", "/second").Replace(string(data))
 	t.Run("flow recovery", func(t *testing.T) {
 		for _, jq := range []string{"{status: 502, body: .error.node}", "["} {
-			src := strings.Replace(string(data), "  mode: aggregate", "  mode: aggregate\n  onError: {jq: \""+jq+"\"}", 1)
+			src := strings.Replace(variant, "  mode: aggregate", "  mode: aggregate\n  onError: {jq: \""+jq+"\"}", 1)
 			doc, err := composition.Parse[composition.Flow]("recovery.yaml", []byte(src))
 			if err != nil {
 				t.Fatal(err)
@@ -46,6 +59,9 @@ func TestWrite(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), ".error.node") {
 				t.Fatalf("want %q, got %v", want, err)
 			}
+			if jq != "[" {
+				checkLast(t, doc, want)
+			}
 			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
 				t.Fatal(files, err)
 			}
@@ -53,7 +69,7 @@ func TestWrite(t *testing.T) {
 	})
 	t.Run("call inputs", func(t *testing.T) {
 		for _, path := range []string{"{id}", "prefix{body}", "{body}"} {
-			src := strings.Replace(string(data), "/customers/{id}\n", "/customers/"+path+"\n", 1)
+			src := strings.Replace(variant, "/customers/{id}\n", "/customers/"+path+"\n", 1)
 			input := "body: request.path.id"
 			if path == "{id}" {
 				input = "id: request.path.id\n        body: request.body"
@@ -73,6 +89,9 @@ func TestWrite(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), "[kong] customer inputs.body") {
 				t.Fatalf("%s: %v", path, err)
+			}
+			if path == "{id}" {
+				checkLast(t, doc, "[kong] customer inputs.body")
 			}
 			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
 				t.Fatal(files, err)

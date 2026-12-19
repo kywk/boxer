@@ -150,3 +150,48 @@ func TestEditorFiles(t *testing.T) {
 		t.Fatal("followed symlink")
 	}
 }
+
+func TestKongProjectRejection(t *testing.T) {
+	const examples = "../../../docs/composition/examples/"
+	base, err := os.ReadFile(examples + "composition.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := os.ReadFile(examples + "environment.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, anchor, extra, location, field, reason string }{
+		{"recovery", "mode: aggregate", "\n  onError: {jq: '{status: 502, body: .error.node}'}", "10:17", "spec.onError.jq", "unsupported flow error handler"},
+		{"body", "id: request.path.id", "\n        body: request.body", "18:15", "customer inputs.body", "full path parameter"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			put(t, filepath.Join(root, "boxer.yaml"), "flows: [proxy.yaml, last.yaml]\nenv: environment.yaml\n")
+			put(t, filepath.Join(root, "environment.yaml"), string(env))
+			put(t, filepath.Join(root, "proxy.yaml"), proxyFlow)
+			put(t, filepath.Join(root, "last.yaml"), strings.Replace(string(base), tc.anchor, tc.anchor+tc.extra, 1))
+			if code, err := run([]string{"validate", root, "--target", "go"}); code != 0 || err != nil {
+				t.Fatal(code, err)
+			}
+			out := filepath.Join(root, "out")
+			for _, args := range [][]string{{"validate", root, "--target", "kong"}, {"generate", "kong", root, "--out", out}} {
+				code, err := run(args)
+				if code != 4 || err == nil {
+					t.Fatalf("%v: %d %v", args, code, err)
+				}
+				for _, part := range []string{"[kong]", "last.yaml:" + tc.location, tc.field, tc.reason} {
+					if !strings.Contains(err.Error(), part) {
+						t.Fatalf("missing %q: %v", part, err)
+					}
+				}
+				if strings.Contains(err.Error(), ".error.node") || strings.Contains(err.Error(), ".example.invalid") {
+					t.Fatal("diagnostic leaks input")
+				}
+				if _, err := os.Stat(out); !os.IsNotExist(err) {
+					t.Fatal("partial Kong output")
+				}
+			}
+		})
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -129,4 +130,53 @@ func syntheticGraph(t *testing.T) (*atomic.Int32, *atomic.Bool, *atomic.Bool) {
 	t.Setenv("BOXER_KONG_TOKEN", "synthetic")
 	t.Setenv("BOXER_COMPOSITION_KONG_HOST", "graph.example.test")
 	return &writes, &drift, &unhealthy
+}
+
+func TestKongPreview(t *testing.T) {
+	writes, _, _ := syntheticGraph(t)
+	read := func(path string) string {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	const examples = "../docs/composition/examples/"
+	const proxy = "../lab/b3/gateway/project/"
+	base := read(examples + "composition.yaml")
+	for _, tc := range []struct{ name, source, dir, mode string }{
+		{"C001", base, examples, "aggregate"},
+		{"proxy", read(proxy + "flow.yaml"), proxy, "proxy"},
+		{"recovery", strings.Replace(base, "mode: aggregate", "mode: aggregate\n  onError: {jq: '{status: 502, body: .error.node}'}", 1), examples, ""},
+		{"body", strings.Replace(base, "id: request.path.id", "id: request.path.id\n        body: request.body", 1), examples, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := composition.Parse[composition.Flow](tc.name, []byte(tc.source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			env, err := composition.Parse[composition.Environment]("environment", []byte(read(tc.dir+"environment.yaml")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := composition.Validate(f, env, func(string, string) bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := renderExport(f, env)
+			if writes.Load() != 0 {
+				t.Fatal("preview wrote to Kong Admin")
+			}
+			if tc.mode == "" {
+				if err != invalid("target") || raw != nil {
+					t.Fatalf("expected target error without preview, got %v (%d bytes)", err, len(raw))
+				}
+				return
+			}
+			var files exportFiles
+			if err != nil || json.Unmarshal(raw, &files) != nil || !strings.Contains(files.Kong, "mode: "+tc.mode) || files.Dependencies == "" {
+				t.Fatalf("missing %s preview: %v", tc.mode, err)
+			}
+		})
+	}
 }
