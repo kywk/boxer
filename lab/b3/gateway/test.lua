@@ -9,12 +9,12 @@ local function apply(status)
   }))
   assert(r.status==status, r.body)
 end
-local function reject(t,key,value)
+local function reject(t,key,value,label)
   local old = t[key]
   t[key] = value
   apply(400)
   t[key] = old
-  print("PASS rejected ",key,"=",value)
+  print("PASS rejected ",label or (key.."="..value))
 end
 reject(conf,"upstream","unknown")
 reject(conf,"maxCalls",2)
@@ -27,7 +27,19 @@ reject(nodes[3],"method","POST")
 reject(nodes[7],"jq","input")
 reject(nodes[3].retry,"maxAttempts",4)
 reject(nodes[3].retry,"backoffMs",-1)
-local function submit(status,code)
+reject(nodes[7],"after",{"product"},"before proxy depends on product via after")
+-- Keep the same unused GET for the positive case at the exact three-call budget.
+local unused = {id="unused",type="call",service="catalog",method="GET",
+  path="/tax/{region}",inputs={region="request.path.region"}}
+table.insert(nodes,unused)
+reject(unused.inputs,"region","unused.body","unused GET cycle")
+
+local function counts()
+  return json.decode(assert(http.new():request_uri("http://127.0.0.1:9102/counts")).body)
+end
+assert(counts().hits==0,"traffic during configuration rejection")
+local function submit(status,code,attempts)
+  local before = counts()
   apply(201)
   ngx.sleep(0.5)
   local r = assert(http.new():request_uri("http://127.0.0.1:8000/orders/TW?native=1",{
@@ -35,18 +47,17 @@ local function submit(status,code)
     headers={["Content-Type"]="application/json",Authorization="secret",Cookie="secret",["X-API-Key"]="secret"}
   }))
   assert(r.status==status,r.status.." "..r.body)
+  local after = counts()
+  local blocked = code=="BOXER_MAPPING" or code=="BOXER_INVALID_CONFIG"
+  local orders = blocked and 0 or 1
+  local gets = blocked and 0 or (attempts and 1 or 2)
+  attempts = attempts or 0
+  assert(after.hits-before.hits==orders+gets+attempts
+    and after.orders-before.orders==orders and after.gets-before.gets==gets
+    and after.attempts-before.attempts==attempts,json.encode(after))
   if code then
     assert(json.decode(r.body).code==code,r.body)
-    return
-  end
-  if status==500 then
-    assert(json.decode(r.body).code=="BOXER_INVALID_CONFIG")
-    print("PASS rejected wrong binding")
-    return
-  end
-  if status==502 then
-    assert(json.decode(r.body).code=="BOXER_MAPPING")
-    print("PASS rejected multiple jq outputs before proxy")
+    if blocked then print("PASS ",code," upstream hits=0") end
     return
   end
   local body=json.decode(r.body)
@@ -55,12 +66,12 @@ local function submit(status,code)
 end
 local program = nodes[7].jq
 nodes[7].jq = "1,2"
-submit(502)
+submit(502,"BOXER_MAPPING")
 nodes[7].jq = program
 submit(201)
-local serial = assert(http.new():request_uri("http://127.0.0.1:9102/counts")).body
-assert(json.decode(serial).peak==1,serial)
-print("PASS serial ",serial)
+assert(counts().peak==1)
+print("PASS serial maxCalls=3 unused GET skipped")
+table.remove(nodes)
 table.remove(nodes,7)
 table.remove(nodes,6)
 nodes[1].status=0
@@ -68,22 +79,13 @@ submit(201)
 nodes[1].status=202
 conf.maxConcurrent=2
 submit(202)
-local raw = assert(http.new():request_uri("http://127.0.0.1:9102/counts")).body
-local c=json.decode(raw)
-assert(c.orders==3 and c.gets==6 and c.peak==2,raw)
-print("PASS ",raw)
-local function counts()
-  return json.decode(assert(http.new():request_uri("http://127.0.0.1:9102/counts")).body)
-end
+assert(counts().peak==2)
+print("PASS parallel peak=2")
 local price = nodes[3]
 local function scenario(name,budget,attempts,status,code)
-  local before = counts()
   price.path = "/"..name.."/{sku}"
   conf.maxCalls = budget
-  submit(status,code)
-  local after = counts()
-  assert(after.orders-before.orders==1 and after.gets-before.gets==1
-    and after.attempts-before.attempts==attempts,json.encode(after))
+  submit(status,code,attempts)
   print("PASS ",name," maxCalls=",budget," POST=1 tax=1 price=",attempts," ",code or status)
 end
 scenario("recover",4,2,202)
@@ -98,10 +100,10 @@ price.path,conf.maxCalls = "/prices/{sku}",3
 local service = config.services[1]
 local route = service.routes[1]
 service.url = conf.services.catalog
-submit(500)
+submit(500,"BOXER_INVALID_CONFIG")
 service.url = conf.services.orders
 route.methods = {"GET","POST"}
-submit(500)
+submit(500,"BOXER_INVALID_CONFIG")
 service.plugins, route.plugins = route.plugins, nil
 route.paths = {"/"}
 apply(201)
