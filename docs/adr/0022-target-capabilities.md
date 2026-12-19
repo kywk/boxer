@@ -1,6 +1,6 @@
 # 0022　以目標產生器判定可轉換能力，以共同案例核對執行結果
 
-狀態為提案，隨 [R2](../composition/stabilization/implementation-plan.md) 驗收後再決定採納。延續 [0018](0018-composition-source.md) 與 [0021](0021-execution-parity.md)。
+2026-12-20 已採納，見 [R2 驗收與適用範圍](../composition/stabilization/delivery.md)。延續 [0018](0018-composition-source.md) 與 [0021](0021-execution-parity.md)。
 
 ## 背景
 

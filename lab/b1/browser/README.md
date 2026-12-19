@@ -1,6 +1,6 @@
 # Editor 瀏覽器驗證
 
-B4 U2 整合後改用正式建置的 Editor 與 WebAssembly 引擎。五項案例涵蓋 active-only、jq、錯誤 YAML、Manager 實例隔離與主題切換。[本輪實測與修正](../../b4/README.md)
+B4 U2 整合後改用正式建置的 Editor 與 WebAssembly 引擎。目前七項案例涵蓋 active-only、jq、錯誤 YAML、檔案匯入競爭與草稿復原、儲存失敗與離開警告、Manager 實例隔離及主題切換。[本輪實測與修正](../../b4/README.md)
 
 ## 執行
 
@@ -23,4 +23,4 @@ node lab/b1/browser/verify.cjs
 
 腳本透過 loopback 隨機埠提供 `frontend/b1/dist`、既有 Manager 宿主與合成唯讀 API，並為各案例建立隔離 Chrome context。只允許該來源的 GET，結束自動關閉服務及 Chrome。任一案例失敗回傳非零結束碼並繼續驗證其他案例。
 
-可在腳本後指定 `suite`、`jq`、`yaml`、`manager` 或 `theme` 單獨驗證。腳本會印出本次專用的系統暫存目錄。active-only 截圖為 `boxer-b4.png`，失敗截圖為 `boxer-b4-<案例代號>-fail.png`。
+可在腳本後指定 `suite`、`jq`、`yaml`、`files`、`save`、`manager` 或 `theme` 單獨驗證。腳本會印出本次專用的系統暫存目錄。active-only 截圖為 `boxer-b4.png`，失敗截圖為 `boxer-b4-<案例代號>-fail.png`。

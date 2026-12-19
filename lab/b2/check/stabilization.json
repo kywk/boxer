@@ -1,0 +1,352 @@
+{
+  "case": "active-only",
+  "commit": "11f4f0707aec73aed58cad4fe27d3693ed7faf39",
+  "parity": "通過",
+  "sha256": {
+    "boxer": "1f966bd964be6873ce44347f60ca0cae8e15a2b7e0079ff097d39a6484c67e72",
+    "boxer.wasm": "76991af490fc92bbd5bb73235079c97be9f61a1d0292f9551b7b8c1ed285bec1",
+    "composition.yaml": "375cec6b98edcd3a5bb1b1779ed465cbabbc5b05079ba37a62c41f324da516ec",
+    "environment.yaml": "71f419b9b2910851f2f40a41214b8d8adcee30ce78b1efb3246064f76c395d32",
+    "tests.yaml": "14571bb7fdb108d39c320fd75f7dc12244fb23cf3ea91d990d78eae7bfa26273"
+  },
+  "targets": {
+    "CLI": {
+      "actual": {
+        "mockNodes": [
+          "customer",
+          "policies"
+        ],
+        "response": {
+          "body": {
+            "activePolicies": [
+              "P001"
+            ],
+            "id": "C001",
+            "name": "Alice"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "status": 200
+        },
+        "suitePassed": true
+      },
+      "evidence": "模擬 trace + TestSuite",
+      "expected": {
+        "calls": {
+          "customer": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001"
+          },
+          "policies": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001/policies"
+          }
+        },
+        "origin": 0,
+        "response": {
+          "body": {
+            "activePolicies": [
+              "P001"
+            ],
+            "id": "C001",
+            "name": "Alice"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "status": 200
+        }
+      },
+      "result": "通過",
+      "verified": {
+        "calls": {
+          "customer": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001"
+          },
+          "policies": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001/policies"
+          }
+        },
+        "origin": 0,
+        "response": {
+          "body": {
+            "activePolicies": [
+              "P001"
+            ],
+            "id": "C001",
+            "name": "Alice"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "status": 200
+        }
+      }
+    },
+    "Editor": {
+      "actual": {
+        "errors": [],
+        "response": {
+          "body": {
+            "activePolicies": [
+              "P001"
+            ],
+            "id": "C001",
+            "name": "Alice"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "status": 200
+        },
+        "suitePassed": true
+      },
+      "evidence": "模擬 TestSuite",
+      "expected": {
+        "calls": {
+          "customer": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001"
+          },
+          "policies": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001/policies"
+          }
+        },
+        "origin": 0,
+        "response": {
+          "body": {
+            "activePolicies": [
+              "P001"
+            ],
+            "id": "C001",
+            "name": "Alice"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "status": 200
+        }
+      },
+      "result": "通過",
+      "verified": {
+        "calls": {
+          "customer": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001"
+          },
+          "policies": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001/policies"
+          }
+        },
+        "origin": 0,
+        "response": {
+          "body": {
+            "activePolicies": [
+              "P001"
+            ],
+            "id": "C001",
+            "name": "Alice"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "status": 200
+        }
+      }
+    },
+    "Go": {
+      "actual": {
+        "receipts": {
+          "calls": [
+            {
+              "method": "GET",
+              "node": "customer",
+              "path": "/customers/C001"
+            },
+            {
+              "method": "GET",
+              "node": "policies",
+              "path": "/customers/C001/policies"
+            }
+          ],
+          "first": "policies",
+          "overlap": true,
+          "total": 2
+        },
+        "response": {
+          "body": "{\"activePolicies\":[\"P001\"],\"id\":\"C001\",\"name\":\"Alice\"}",
+          "headers": {
+            "Content-Length": "54",
+            "Content-Type": "application/json",
+            "Date": "Sat, 19 Dec 2026 22:21:50 GMT"
+          },
+          "status": 200
+        }
+      },
+      "evidence": "實收",
+      "expected": {
+        "calls": {
+          "customer": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001"
+          },
+          "policies": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001/policies"
+          }
+        },
+        "origin": 0,
+        "response": {
+          "body": {
+            "activePolicies": [
+              "P001"
+            ],
+            "id": "C001",
+            "name": "Alice"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "status": 200
+        }
+      },
+      "result": "通過",
+      "verified": {
+        "calls": {
+          "customer": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001"
+          },
+          "policies": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001/policies"
+          }
+        },
+        "origin": 0,
+        "response": {
+          "body": {
+            "activePolicies": [
+              "P001"
+            ],
+            "id": "C001",
+            "name": "Alice"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "status": 200
+        }
+      }
+    },
+    "Kong": {
+      "actual": {
+        "receipts": {
+          "calls": [
+            {
+              "method": "GET",
+              "node": "customer",
+              "path": "/customers/C001"
+            },
+            {
+              "method": "GET",
+              "node": "policies",
+              "path": "/customers/C001/policies"
+            }
+          ],
+          "first": "policies",
+          "overlap": true,
+          "total": 2
+        },
+        "response": {
+          "body": "{\"activePolicies\":[\"P001\"],\"id\":\"C001\",\"name\":\"Alice\"}",
+          "headers": {
+            "Connection": "keep-alive",
+            "Content-Length": "54",
+            "Content-Type": "application/json",
+            "Date": "Sat, 19 Dec 2026 22:21:47 GMT",
+            "Server": "kong/3.10.0.0-enterprise-edition",
+            "X-Kong-Request-Id": "dda4ad64bad2e955d5648159d4a81b6a",
+            "X-Kong-Response-Latency": "72"
+          },
+          "status": 200
+        }
+      },
+      "evidence": "實收",
+      "expected": {
+        "calls": {
+          "customer": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001"
+          },
+          "policies": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001/policies"
+          }
+        },
+        "origin": 0,
+        "response": {
+          "body": {
+            "activePolicies": [
+              "P001"
+            ],
+            "id": "C001",
+            "name": "Alice"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "status": 200
+        }
+      },
+      "result": "通過",
+      "verified": {
+        "calls": {
+          "customer": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001"
+          },
+          "policies": {
+            "count": 1,
+            "method": "GET",
+            "path": "/customers/C001/policies"
+          }
+        },
+        "origin": 0,
+        "response": {
+          "body": {
+            "activePolicies": [
+              "P001"
+            ],
+            "id": "C001",
+            "name": "Alice"
+          },
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "status": 200
+        }
+      }
+    }
+  },
+  "time": "2026-12-20T06:21:38.253467+08:00"
+}

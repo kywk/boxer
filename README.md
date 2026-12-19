@@ -4,7 +4,7 @@
 
 **[快速上手](docs/composition/quickstart.md)** · [文件與決策索引](docs/composition.md) · [系統規格](docs/composition/spec-design.md) · [架構圖](docs/composition/architecture.md) · [批次計畫](docs/composition/implementation-plan.md) · [任務分工](docs/composition/tasks.md) · [交付進度](docs/composition/delivery.md)
 
-[重構後穩定化計畫與工作卡](docs/composition/stabilization/spec-design.md)涵蓋 R0–R4。Kong 產碼目前有[兩項已知限制](docs/composition/stabilization/delivery.md)，涉及流程錯誤處理及 Call 本文輸入。
+[穩定化交付紀錄](docs/composition/stabilization/delivery.md)涵蓋 R0–R4。升級前請用原始 YAML 重新驗證 Kong 目標，尤其是[流程錯誤處理、Call 本文輸入與重複路徑參數](docs/composition/stabilization/capabilities.md)。
 
 ## 先跑一次客戶概覽
 

@@ -1,6 +1,6 @@
 # R2-02 C001 四目標驗收
 
-整合後由 Sol 在同一個乾淨 checkout 執行。先依 [B1 瀏覽器準備](../../b1/browser/README.md) 設好 Node 22、Chrome 與 Playwright Core。另需 Python 3.9+、Ruby、Go、Docker 與本機映像 `kong/kong-gateway:3.10.0.0`。從專案根目錄執行，建置完成後可單獨重跑最後一行。
+請在同一個乾淨工作樹建置與執行。先依 [B1 瀏覽器準備](../../b1/browser/README.md) 設好 Node 22、Chrome 與 Playwright Core。另需 Python 3.9+、Ruby、Go、Docker 與本機映像 `kong/kong-gateway:3.10.0.0`。從專案根目錄執行，建置完成後可單獨重跑最後一行。
 
 ```sh
 set -e

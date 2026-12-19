@@ -28,5 +28,5 @@ R 編號只追蹤這輪變更。每個案例依變體、目標、版本分列「
 
 - 核心與 CLI 執行 `go -C contracts test -count=1 -cover ./...` 與 `go -C contracts vet ./...`。R3-01 加跑 `go -C contracts test -race -count=1 ./composition`。需允許本機測試監聽。
 - 編輯器用 Node 22，在乾淨副本執行 `(cd frontend/b1 && npm ci && sh engine/build.sh && node --experimental-strip-types --test check.mjs && npm run build)`。不得跳過 WASM。另跑 `node --test frontend/manager-integration/check.mjs` 與 [B4 瀏覽器案例](../../../lab/b4/README.md)。
-- Gateway 使用隔離 Docker、已下載的 3.10.0.0 映像、Ruby 及 yq 4。執行 `python3 lab/b2/check/run.py /absolute/path/to/boxer`（換成候選 CLI）及 `sh lab/b3/gateway/run.sh`。受管測試使用 Go 1.27 與 `BOXER_LAB_PG=postgres:16.11-alpine python3 lab/server-tests.py`，禁止接正式資料庫。
+- 四目標比對依 [R2-02 操作說明](../../../lab/b2/check/README.md)執行，保留 c001.json；已涵蓋 B2 雙目標時無須重跑雙目標腳本。Gateway 使用隔離 Docker、已下載的 3.10.0.0 映像、Ruby 及 yq 4。單獨驗證雙目標可執行 `python3 lab/b2/check/run.py /absolute/path/to/boxer`（換成候選 CLI）。代理回歸另跑 `sh lab/b3/gateway/run.sh`。受管測試使用 Go 1.27 與 `BOXER_LAB_PG=postgres:16.11-alpine python3 lab/server-tests.py`，禁止接正式資料庫。若 shell 預設 Go 1.23，切換至 Go 1.27 後先確認 `go env GOROOT` 對應正確工具鏈，必要時在測試子程序中使用 `env -u GOROOT`。
 - 上述既有入口提供基線，新增變體由各卡補測。逐案複製[共同驗收的 YAML 證據模板](../validation.md)，填入 R 編號、變體、runId、時間與時區、提交、版本、輸入摘要、命令、預期、實際、附件、差異、結果、阻礙與重測條件。交付紀錄連回附件，禁止保存權杖或真實客戶資料。

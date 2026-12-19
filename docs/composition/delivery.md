@@ -2,7 +2,7 @@
 
 [開工入口](spec-design.md) · [批次計畫](implementation-plan.md) · [工作卡](tasks.md) · [驗收與證據格式](validation.md)
 
-後續已重現兩項 Kong 產碼落差，詳見[穩定化交付紀錄](stabilization/delivery.md)。流程層錯誤處理與非路徑的 Call 本文輸入尚不可依賴靜態驗證放行。
+B7 後的 [R0–R4 穩定化交付紀錄](stabilization/delivery.md)涵蓋 Kong 產碼修正、執行器與受管發布重構。下列 B 批結果保留原實測版本。
 
 ## 2026-12-20　整合結果與放行條件
 
