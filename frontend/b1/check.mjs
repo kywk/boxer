@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { drafts } from './manager/drafts.ts'
-import { inspect, fields } from './prototype/document.ts'
+import { inspect } from './prototype/document.ts'
+import { useHistory } from './prototype/useHistory.ts'
 import { simulate } from './prototype/trace.ts'
 
 const source = readFileSync(new URL('./prototype/example.yaml', import.meta.url), 'utf8') + '# 保留註解\n'
@@ -22,26 +23,99 @@ test('A 修改、B 取消、重新載入與唯讀隔離', () => {
   assert.equal(data.size, 2)
 })
 
-test('解除並重接兩個輸入，保留原文與註解', () => {
-  let text = source
-  for (const key of fields) text = inspect(text).graph.map(key, false)
-  assert.deepEqual(inspect(text).graph.links, [])
-  for (const key of fields) text = inspect(text).graph.map(key, true)
-  assert.equal(text, source)
+const graph = text => {
+  const result = inspect(text)
+  assert.equal(result.issue, '')
+  return result.graph
+}
+
+test('清除與重接輸入，保留註解及其他連線', () => {
+  const before = graph(source)
+  let text = before.clear('compose')
+  assert.equal(graph(text).problems.length, 2)
+  for (const {key,from} of before.edges.filter(e=>e.to==='compose'))
+    text = graph(text).map('compose',key,from+'.body')
+  assert.equal(text,source)
+})
+
+test('空白流程建立 HTTP 和 jq、移動、對應、布局、改名與循環拒絕', () => {
+  const empty = graph('spec: {nodes: []}')
+  const p = {x:10,y:30}
+  const call = empty.add('call',p)
+  const jq = graph(call.text).add('jq',p)
+  let text = graph(jq.text).set(call.id,'service','orders')
+  text = graph(text).set(call.id,'headers',{'X-Test':'yes'})
+  text = graph(text).map(jq.id,'input',call.id+'.body')
+  text = graph(text).set(jq.id,'jq','.input | .'+call.id)
+  const moved = graph(graph(text).move(new Map([[jq.id,{x:160,y:96}]])))
+  assert.equal(moved.positions.get(jq.id).x,160)
+  assert.deepEqual(graph(moved.layout(true)).nodes,moved.nodes)
+  assert.throws(()=>moved.map(call.id,'loop',jq.id),/循環/)
+  assert.throws(()=>moved.map(call.id,'loop','gone.body'),/不存在/)
+  assert.throws(()=>moved.rename(call.id,jq.id),/唯一/)
+  const preview = moved.rename(call.id,'fetch')
+  assert.equal(preview.warnings.length,1)
+  const after = graph(preview.text)
+  assert.equal(after.nodes[1].inputs.input,'fetch.body')
+  assert.equal(after.nodes[1].jq,moved.nodes[1].jq)
+  assert.deepEqual(after.positions.get('fetch'),p)
+  assert.deepEqual(after.problems,[])
+  assert.equal(moved.nodes[0].id,call.id)
+})
+
+test('節點順序獨立，改名更新相依與樣板，保留字面文字', () => {
+  const g = graph(`spec:
+  nodes:
+    - { id: out, type: response, inputs: {body: load}, dependsOn: [load] }
+    - { id: load, type: call, service: load, method: GET, path: / }
+template: "{{ load.body }}"
+`)
+  assert.deepEqual(g.order.map(n=>n.id),['load','out'])
+  const renamed = g.rename('load','api')
+  assert.match(renamed.text,/\{\{ api.body \}\}/)
+  assert.deepEqual(graph(renamed.text).nodes[0].dependsOn,['api'])
+  assert.equal(graph(renamed.text).nodes[1].service,'load')
 })
 
 test('YAML 錯誤有行列，修正後復原', () => {
   const broken = source + 'broken: ['
   assert.match(inspect(broken).issue, /第 \d+ 行，第 \d+ 欄/)
   assert.equal(inspect(broken).graph, undefined)
-  assert.deepEqual(inspect(broken + ']').graph.links, fields)
+  assert.deepEqual(graph(broken + ']').nodes,graph(source).nodes)
 })
 
 test('Pin 與 503 重試順序、停用重試及平行起點', () => {
-  const rows = simulate(true,true)
+  const rows = simulate(graph(source),true,true)
   assert.equal(rows[0].duration, 0)
   assert.deepEqual(rows.slice(1,4).map(e => [e.start,e.label]), [[0,'✕ 503 #1'],[60,'等待'],[160,'✓ 200 #2']])
-  const failed = simulate(false,false)
+  const failed = simulate(graph(source),false,false)
   assert.equal(failed[0].start, failed[1].start)
   assert.equal(failed.at(-1).failed, true)
+})
+
+test('改名與選取一次復原、重做，分支清除重做且歷史不跨實例', () => {
+  const a = useHistory(source)
+  const b = useHistory(source)
+  a.selected.value = 'compose'
+  const {text} = graph(source).rename('compose','merge')
+  a.record(text,'merge')
+  assert.equal(b.history.value.length,0)
+  assert.equal(b.source.value,source)
+  a.travel(true)
+  assert.equal(a.source.value,source)
+  assert.equal(a.selected.value,'compose')
+  a.travel(false)
+  assert.equal(a.selected.value,'merge')
+  assert.equal(graph(a.source.value).nodes.at(-1).inputs.body,'merge')
+  a.travel(true)
+  a.record(graph(source).layout(true))
+  assert.equal(a.future.value.length,0)
+})
+
+test('複製子圖更新內部 Port，外部相依保留並提示失效', () => {
+  const g = graph(source)
+  const items = g.nodes.slice(1,3).map(node=>({node,p:g.positions.get(node.id)}))
+  const copy = graph(g.paste(items).text)
+  assert.deepEqual(copy.nodes.at(-1).inputs,{customer:'customer.body',policies:'policies_copy1.body'})
+  assert.equal(graph(copy.remove('customer')).problems.some(p=>p.id==='compose_copy1'),true)
 })
