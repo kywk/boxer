@@ -3,7 +3,7 @@ import { isMap, isScalar, parseDocument, visit } from 'yaml'
 export type Point = { x: number, y: number }
 export type Step = {
   id: string, type: string, inputs?: Record<string, string | null>, dependsOn?: string[],
-  service?: string, method?: string, path?: string, status?: number, jq?: string
+  service?: string, method?: string, path?: string, status?: number, jq?: string, outputMode?: string
 }
 export const library = {
   call: { service: '', method: 'GET', path: '/' },

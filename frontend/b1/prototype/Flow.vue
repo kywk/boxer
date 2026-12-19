@@ -130,7 +130,7 @@ defineExpose({add,reveal,fit})
               @click="connect(n,String(key))">{{ ref?'●':'＋' }} {{ key }} · {{ ref || '待對應' }}</button>
             <button v-if="pending && pending!==output(n)" class="target" :disabled="locked"
               @dragover.prevent @drop.prevent.stop="connect(n,pending.split('.')[0])" @click="connect(n,pending.split('.')[0])">＋ 新輸入</button>
-            <small>{{ pinned && n===graph.nodes.find(s=>s.type==='call')?'⚑ Pin · 合成資料':status[n.id] || '待執行' }}</small>
+            <small>{{ pinned && n===graph.nodes.find(s=>s.type==='call')?'⚑ 示範 Pin':status[n.id] || '待執行' }}</small>
           </template>
         </article>
       </div>

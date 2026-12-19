@@ -4,7 +4,7 @@ import { parse, stringify } from 'yaml'
 import { output, type Graph, type Step } from './document'
 
 const { graph, node, locked } = defineProps<{graph:Graph,node:Step,locked:boolean}>()
-const emit = defineEmits<{change:[text:string,id?:string],locate:[],error:[message:string]}>()
+const emit = defineEmits<{change:[text:string,id?:string],play:[draft:string],locate:[],error:[message:string]}>()
 const nextId=shallowRef('')
 const key=shallowRef('')
 const refText=shallowRef('')
@@ -87,7 +87,8 @@ function map(name:string,value:string|null) {
         <textarea aria-label="jq" v-model="jq" rows="8" spellcheck="false"/>
         <button class="primary" :disabled="!jq.trim()||jq===node.jq" @click="update('jq',jq)">套用 jq</button>
         <button @click="jq=node.jq??''">還原</button>
-        <small>未套用內容離開節點後捨棄。Mock 不執行 jq。</small>
+        <button @click="emit('play',jq)">jq Playground</button>
+        <small>未套用內容離開節點後捨棄。TestSuite 使用已套用的 jq。</small>
       </template>
     </fieldset>
   </div>

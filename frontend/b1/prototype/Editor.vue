@@ -6,6 +6,7 @@ import Inspector from './Inspector.vue'
 import { inspect, library, type Kind, type Step, type Point } from './document'
 import { useHistory } from './useHistory'
 import { simulate } from './trace'
+import OfflineLab from './OfflineLab.vue'
 import Flow from './Flow.vue'
 
 const { host } = defineProps<{ host: Host }>()
@@ -25,6 +26,8 @@ if (current.value.graph) valid.value = initial
 selected.value = graph.value.nodes.find(n=>n.type==='jq')?.id ?? graph.value.nodes[0]?.id ?? ''
 const node = computed(()=>graph.value.nodes.find(n=>n.id===selected.value))
 const calls = computed(()=>graph.value.nodes.filter(n=>n.type==='call'))
+const lab = useTemplateRef('lab')
+const breakpoint = shallowRef('')
 const flow = useTemplateRef('flow')
 const panel = useTemplateRef('panel')
 const query = shallowRef('')
@@ -87,7 +90,7 @@ const actions=computed(()=>[
   {label:'左右布局',disabled:locked.value,run:()=>layout(false)},
   {label:'上下布局',disabled:locked.value,run:()=>layout(true)},
   {label:'驗證',disabled:false,run:()=>{if(blocked.value) locate();else note.value='✓ 通過畫布檢查'}},
-  {label:'測試 Mock',disabled:blocked.value,run:()=>run(false)},
+  {label:'Run TestSuite',disabled:blocked.value,run:()=>lab.value?.runSuite()},
   {label:'匯出 YAML',disabled:blocked.value,run:download},
 ].filter(a=>a.label.toLowerCase().includes(query.value.toLowerCase())))
 const code = useTemplateRef<HTMLTextAreaElement>('code')
@@ -104,7 +107,7 @@ const lastRun = shallowRef('')
 const stale = computed(() => !!events.value.length && signature.value !== lastRun.value)
 const status = computed(() => {
   const result: Record<string,string> = Object.create(null)
-  for (const row of events.value) result[row.node] = row.label + ' · ' + row.duration + ' ms'
+  for (const row of events.value) result[row.node] = '示範 · ' + row.label + ' · ' + row.duration + ' ms'
   return stale.value ? {} : result
 })
 function save() {
@@ -116,6 +119,7 @@ watch(source, () => {
   note.value = ''
   save()
   marks.value=marks.value.filter(id=>graph.value.positions.has(id))
+  if (!graph.value.positions.has(breakpoint.value)) breakpoint.value=""
   if (!node.value) selected.value=graph.value.nodes[0]?.id ?? ''
   if (current.value.issue && view.value==='Flow') view.value='Split'
 })
@@ -136,12 +140,15 @@ function focusNode(id: string) {
 function run(step: boolean) {
   if (blocked.value) return
   const all = simulate(graph.value,pinned.value, retry.value)
-  const count = step && !stale.value && events.value.length < all.length ? events.value.length + 1 : 1
-  events.value = step ? all.slice(0, count) : all
+  const start = stale.value || events.value.length >= all.length ? 0 : events.value.length
+  const stop = all.findIndex((row,i)=>i>=start && row.node===breakpoint.value)
+  events.value = all.slice(0,step ? start+1 : stop<0 ? all.length : stop+1)
+  if (!events.value.length) return
   lastRun.value = signature.value
   showTrace.value = true
   cursor.value = events.value.length - 1
   selected.value = events.value[cursor.value]!.node
+  flow.value?.reveal(selected.value)
 }
 function cancel() {
   change(initial,undefined,true)
@@ -150,6 +157,8 @@ function cancel() {
 
 <template>
   <div class="editor" tabindex="0" @keydown="shortcut">
+    <OfflineLab ref="lab" :source="source" :composition="graph.name" :node="node" :calls="calls" :locked="locked"
+      @apply="change(graph.set(selected,'jq',$event))"/>
     <dialog ref="panel" @click.self="panel?.close()">
       <div class="heading"><b>命令面板</b><button @click="panel?.close()">關閉</button></div>
       <input autofocus v-model="query" placeholder="搜尋節點或命令" aria-label="搜尋節點或命令">
@@ -161,8 +170,9 @@ function cancel() {
       <div class="tabs">
         <button v-for="tab in ['Flow','Split','YAML']" :key="tab" :aria-pressed="view === tab" @click="view = tab">{{ tab }}</button>
       </div>
-      <button :disabled="blocked" @click="run(true)">單步</button>
-      <button class="primary" :disabled="blocked" @click="run(false)">▶ 測試 Mock</button>
+      <button @click="lab?.open(true)">jq Playground</button>
+      <button @click="lab?.open()">環境與測資</button>
+      <button class="primary" :disabled="blocked" @click="lab?.runSuite()">▶ Run TestSuite</button>
       <button :disabled="!host.writable" @click="save">儲存草稿</button>
       <button :disabled="!host.writable || source === initial" @click="cancel">取消變更</button>
     </nav>
@@ -182,7 +192,7 @@ function cancel() {
       <button v-if="current.issue" class="bad" @click="locate()">⚠ 未同步 · {{ current.issue }}</button>
       <button v-else-if="blocked" class="bad" @click="focusNode(graph.problems[0].id);locate(graph.problems[0].field)">⚠ {{ graph.problems.length }} · {{ graph.problems[0].id }} {{ graph.problems[0].message }}</button>
       <span v-else class="good">✓ 對應完整</span>
-      <button @click="showTrace = !showTrace">時間軸 {{ events.length }}</button>
+      <button @click="showTrace = !showTrace">示範時間軸 {{ events.length }}</button>
     </div>
     <p v-if="note" class="bad" role="alert">{{ note }}</p>
     <div class="workspace">
@@ -202,18 +212,18 @@ function cancel() {
           <option v-for="n in graph.nodes" :key="n.id">{{ n.id }}</option>
         </select>
         <Inspector v-if="node" :key="node.id" :graph="graph" :node="node" :locked="locked"
-          @change="change" @locate="locate()" @error="note=$event"/>
+          @change="change" @locate="locate()" @play="lab?.open(true,$event)" @error="note=$event"/>
         <details v-if="graph.problems.length"><summary>問題清單</summary>
           <button v-for="p in graph.problems" class="bad" @click="focusNode(p.id);locate(p.field)">{{ p.id }} · {{ p.message }}</button>
         </details>
         <details v-if="node">
-          <summary>合成資料 · {{ node.id }}</summary>
+          <summary>示範資料 · {{ node.id }}</summary>
           <pre>{{ JSON.stringify({node:node.id,inputs:node.inputs??{},mock:status[node.id]??'待執行'},null,2) }}</pre>
         </details>
-        <h3>測試條件</h3>
+        <h3>示範回放條件</h3>
         <label v-if="calls[0]"><input v-model="pinned" type="checkbox"> ⚑ Pin {{ calls[0].id }}</label>
         <label v-if="calls[1]"><input v-model="retry" type="checkbox"> {{ calls[1].id }} 503 後重試一次</label>
-        <small>僅模擬，無 Live 授權。草稿不寫回原檔或線上實例。</small>
+        <small>只影響示範時間軸。草稿不寫回原檔或線上實例。</small>
         <details v-if="node && !locked">
           <summary class="bad">移除節點</summary>
           <small>下游參照會保留，請重新對應。可復原。</small>
@@ -223,14 +233,20 @@ function cancel() {
     </div>
     <section v-if="showTrace" class="trace">
       <div class="strip">
-        <b>執行時間軸</b><small>Mock · 外部請求 0</small>
+        <b>示範時間軸</b><small>合成事件 · 與 TestSuite 無關</small>
+        <select v-model="breakpoint" aria-label="示範斷點">
+          <option value="">無斷點</option>
+          <option v-for="n in graph.nodes" :key="n.id" :value="n.id">斷點 · {{ n.id }}</option>
+        </select>
+        <button :disabled="blocked" @click="run(true)">單步</button>
+        <button :disabled="blocked" @click="run(false)">播放／繼續</button>
         <strong v-if="stale" class="bad">結果過期，請重測</strong>
-        <small v-else-if="!events.length">按「測試 Mock」觀察平行呼叫與重試</small>
+        <small v-else-if="!events.length">播放並觀察平行呼叫與重試</small>
         <span class="fill"></span>
         <code v-if="events[cursor]">{{ events[cursor]?.node }} · {{ events[cursor]?.label }} · +{{ events[cursor]?.start }} ms</code>
       </div>
       <button v-for="(row,i) in events" :key="i" :aria-pressed="cursor === i"
-        class="event" @click="cursor = i; selected = row.node; showPanel = true">
+        class="event" @click="cursor = i; selected = row.node; flow?.reveal(row.node); showPanel = true">
         <b>{{ row.node }}</b><span :class="row.failed ? 'bad' : ''">{{ row.label }}</span>
         <span class="track"><i :class="{ failure: row.failed }" :style="{ left: row.start/scale+'%', width: row.duration/scale+'%' }"></i></span>
         <code>{{ row.duration }} ms</code>

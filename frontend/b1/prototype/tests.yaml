@@ -1,0 +1,36 @@
+apiVersion: boxer/v1
+kind: TestSuite
+metadata:
+  name: customer-overview-tests
+spec:
+  composition: customer-overview
+  environment: sandbox
+  cases:
+    - name: active-only
+      request:
+        method: GET
+        path: /customers/C001/overview
+      mocks:
+        customer:
+          - status: 200
+            delayMs: 40
+            body: {id: C001, name: Alice}
+        policies:
+          - status: 200
+            delayMs: 10
+            body:
+              items:
+                - {id: P001, active: true}
+                - {id: P002, active: false}
+      expect:
+        calls:
+          customer: {count: 1, method: GET, path: /customers/C001}
+          policies: {count: 1, method: GET, path: /customers/C001/policies}
+        response:
+          status: 200
+          headers:
+            Content-Type: application/json
+          body:
+            id: C001
+            name: Alice
+            activePolicies: [P001]
