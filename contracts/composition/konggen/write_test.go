@@ -52,10 +52,10 @@ func TestWrite(t *testing.T) {
 	r := out.Routes[0]
 	p := r.Plugins[0]
 	want := map[string]any{"mode": "aggregate", "path": f.Spec.Endpoint.Path, "nodes": src.Spec.Nodes, "services": map[string]any{"customer-api": "https://customer.example.invalid", "policy-api": "https://policy.example.invalid"}}
-	if r.Methods[0] != "GET" || r.Paths[0] != "~^/customers/[^/]+/overview$" || p.Name != "boxer" || !reflect.DeepEqual(p.Config, want) {
+	if r.Methods[0] != "GET" || r.Paths[0] != "~/customers/[^/]+/overview$" || p.Name != "boxer" || !reflect.DeepEqual(p.Config, want) {
 		t.Fatalf("%+v", r)
 	}
-	if got := routePath("/v1.0/{a}/{b}+"); got != `~^/v1\.0/[^/]+/[^/]+\+$` {
+	if got := routePath("/v1.0/{a}/{b}+"); got != `~/v1\.0/[^/]+/[^/]+\+$` {
 		t.Fatal(got)
 	}
 }

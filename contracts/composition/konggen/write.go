@@ -13,7 +13,7 @@ import (
 var parameter = regexp.MustCompile(`\{[A-Za-z][A-Za-z0-9_]*\}`)
 
 func routePath(path string) string {
-	result := "~^"
+	result := "~"
 	start := 0
 	for _, span := range parameter.FindAllStringIndex(path, -1) {
 		result += regexp.QuoteMeta(path[start:span[0]]) + "[^/]+"
