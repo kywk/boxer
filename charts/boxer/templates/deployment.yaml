@@ -96,7 +96,7 @@ spec:
               value: {{ ternary "data_plane" "traditional" $dataPlane | quote }}
             {{- if $dbless }}
             - name: KONG_DECLARATIVE_CONFIG
-              value: /boxer-site/kong.yaml
+              value: /boxer-site/kong.json
             {{- end }}
             - name: KONG_PREFIX
               value: /kong-prefix
@@ -176,13 +176,13 @@ spec:
             secretName: {{ .Values.config.existingSecret | quote }}
             items:
               - key: {{ .Values.config.key | quote }}
-                path: kong.yaml
+                path: kong.json
           {{- else if .Values.config.existingConfigMap }}
           configMap:
             name: {{ .Values.config.existingConfigMap | quote }}
             items:
               - key: {{ .Values.config.key | quote }}
-                path: kong.yaml
+                path: kong.json
           {{- else }}
           configMap:
             name: {{ include "boxer.siteName" . }}

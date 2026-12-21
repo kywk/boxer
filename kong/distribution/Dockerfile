@@ -20,3 +20,7 @@ ENV KONG_PLUGINS="${BOXER_PLUGINS}" \
     KONG_ADMIN_GUI_LISTEN="off"
 
 USER kong
+
+COPY --chown=0:0 entrypoint.sh site.lua /opt/boxer/
+ENTRYPOINT ["/bin/sh", "/opt/boxer/entrypoint.sh"]
+CMD ["kong", "docker-start"]

@@ -16,6 +16,10 @@ common.sh: |
 {{ .Files.Get "files/common.sh" | indent 2 }}
 install.sh: |
 {{ .Files.Get "files/install.sh" | indent 2 }}
+entrypoint.sh: |
+{{ .Files.Get "files/entrypoint.sh" | indent 2 }}
+site.lua: |
+{{ .Files.Get "files/site.lua" | indent 2 }}
 start.sh: |
 {{ .Files.Get "files/start.sh" | indent 2 }}
 {{- end -}}

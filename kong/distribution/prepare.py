@@ -49,6 +49,7 @@ def plugin_package(path, kong_version, expected_commit):
                   (not expected_commit or commit == expected_commit),
                   "Boxer source commit mismatch")
     boxer.validate(files, version, commit)
+    boxer.require("kong/plugins/boxer/check-config.lua" in files, "Missing Boxer config checker")
     boxer.require(info["kong"] == kong_version, "Boxer package Kong version mismatch")
     return files, {"version": version, "sourceCommit": commit, "file": path.name, "sha256": digest}
 
@@ -112,6 +113,8 @@ def main():
     manifest = args.context / "assembly.json"
     manifest.write_text(json.dumps(metadata, indent=2) + "\n")
     manifest.chmod(0o444)
+    for name in ("entrypoint.sh", "site.lua"):
+        shutil.copyfile(HERE.parents[1] / "charts/boxer/files" / name, args.context / name)
     shutil.copyfile(HERE / "Dockerfile", args.context / "Dockerfile")
     print(plugin_info["version"])
 

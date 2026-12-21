@@ -17,10 +17,9 @@ installation:
 
 config:
   mode: db-less # db-less | external
-  # Supply the complete compatible declarative site, or a versioned ConfigMap/Secret.
+  # Supply the complete declarative JSON site, or a versioned ConfigMap/Secret.
   inline: |
-    _format_version: "3.0"
-    _transform: true
+    {"_format_version":"3.0","_transform":true}
   existingConfigMap: ""
   existingSecret: ""
   key: kong.yaml
