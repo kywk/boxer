@@ -30,3 +30,21 @@ prototype/example.yaml 是 [規格範例](../../docs/composition/examples/compos
 | UX06 | 選 C、D 檢查缺來源及唯讀 | 無 Live 入口。衝突、缺樣本與 jq 超限待補 |
 
 本次 `npm run build` 通過，`node --experimental-strip-types --test check.mjs` 4/4 通過。既有專案未安裝 node_modules，原型已獨立安裝。未找到 playwright-core，未執行瀏覽器驗收或錄影。B1-04 仍需在 1280×720、1440×900、1920×1080、2560×1440 與手機核對內嵌、全螢幕、錯誤畫面和雙主題，記錄瀏覽器版本及網路摘要。後續優先補端點選取與組裝，再以正式文件模型替換 document.ts 的範例限制及 trace.ts 的固定事件。
+
+## F4-01 獨立離線 Editor
+
+在保留相鄰 `contracts/` 的隔離建置副本中，沿用發行流程的 Go、npm 離線快取與暫存目錄。從 `frontend/b1` 執行下列命令。
+
+```sh
+npm ci --offline --no-audit --no-fund --engine-strict
+GOFLAGS='-mod=readonly -buildvcs=false' npm run build:editor
+BOXER_CLI=/absolute/path/to/boxer node --test --test-name-pattern='離線 Editor' check.mjs
+```
+
+發行端新增獨立的 `boxer-editor` 工件時，可沿用 manager-ui 的來源暫存與版本紀錄。以 `build:editor` 取代該分支的引擎與 UI 建置兩步，按原流程比對 `public/engine/{worker.js,boxer.wasm}` 與 `editor/dist/engine/`，將整份 `editor/dist/` 放入工件的 `web/`。預設 `npm run build` 仍供 Manager 使用。
+
+以本機 HTTP 靜態站提供 `web/`，開啟目錄網址（尾端含斜線）或 index.html。支援子路徑，不支援直接雙擊 file://。不需要 Kong 或外部服務。
+
+1. 輸入專案名稱並開啟，先匯入 Composition，再從「環境與測資」匯入 Environment 與 TestSuite。匯入測試套件會選取第一個案例。
+2. 修改 jq，執行 Run TestSuite。對照 CLI 前解除 Pin，分別匯出三份 YAML。可在另一專案重新匯入，再用相同檔案執行 `boxer simulate composition.yaml --env environment.yaml --suite tests.yaml --case active-only` 與 `boxer test composition.yaml --env environment.yaml --suite tests.yaml`。依實際檔名與案例調整。
+3. 同一瀏覽器來源、站台目錄與專案名稱共用一份 Composition 草稿，包含尚未修正的 YAML 原文。環境、測資及結果只留在記憶體，匯入流程、切換專案或重新整理會重設。請先匯出，勿輸入機密。本機草稿沒有加密或跨使用者存取控制。

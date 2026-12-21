@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "vite build"
+    "build": "vite build",
+    "build:editor": "sh engine/build.sh && vite build --config editor/vite.config.ts"
   },
   "dependencies": {
     "vue": "^3.5.48",

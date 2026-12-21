@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, useTemplateRef, watch } from 'vue'
+import { downloadYaml, readLabFile } from './localFile'
 import { simulate, runJQ } from '../engine'
 import environment from './environment.yaml?raw'
 import tests from './tests.yaml?raw'
@@ -8,9 +9,11 @@ import offerEnvironment from './offer-environment.yaml?raw'
 import { fixtures, sampleInputs, type Pin } from './offline'
 import type { Step } from './document'
 
-const props = defineProps<{source:string, composition:string, endpoint?:string, node?:Step, calls:Step[], locked:boolean, blocked:boolean}>()
+const props = defineProps<{fileAccess?:boolean, source:string, composition:string, endpoint?:string, node?:Step, calls:Step[], locked:boolean, blocked:boolean}>()
 const emit = defineEmits<{apply:[filter:string]}>()
 const dialog = useTemplateRef('dialog')
+const envPicker = useTemplateRef<HTMLInputElement>('envPicker')
+const suitePicker = useTemplateRef<HTMLInputElement>('suitePicker')
 const playground = shallowRef(false)
 const hasFilter = computed(()=>['jq','branch','switch'].includes(props.node?.type??''))
 const offerDemo = props.composition === 'offer-selection'
@@ -34,6 +37,24 @@ function clear() {
   error.value=output.value=verification.value=metrics.value=''
 }
 watch([context,pin,filter,mode,input,playground],clear,{flush:'sync'})
+async function importLab(event: Event, kind: 'Environment' | 'TestSuite') {
+  const picker = event.target as HTMLInputElement
+  const file = picker.files?.[0]
+  picker.value = ''
+  if (!file || busy.value) return
+  busy.value = true
+  clear()
+  try {
+    const { text, firstCase } = await readLabFile(file, kind)
+    pin.value = undefined
+    if (kind === 'Environment') env.value = text
+    else {
+      suite.value = text
+      name.value = firstCase
+    }
+  } catch (e) { error.value = String(e) }
+  finally { busy.value = false }
+}
 function togglePin() {
   clear()
   if (pin.value) { pin.value=undefined; return }
@@ -122,8 +143,18 @@ defineExpose({open,runSuite})
           <label>jq 篩選式<textarea v-model="filter" spellcheck="false"/></label>
         </template>
         <template v-else>
-          <label>environment.yaml<textarea v-model="env" spellcheck="false"/></label>
-          <label>tests.yaml<textarea v-model="suite" spellcheck="false"/></label>
+          <div>
+            <input ref="envPicker" type="file" hidden accept=".yaml,.yml" @change="importLab($event,'Environment')">
+            <button v-if="fileAccess" @click="envPicker?.click()">匯入 Environment</button>
+            <button v-if="fileAccess" @click="downloadYaml('environment.yaml',env)">匯出 Environment</button>
+            <label>environment.yaml<textarea v-model="env" spellcheck="false"/></label>
+          </div>
+          <div>
+            <input ref="suitePicker" type="file" hidden accept=".yaml,.yml" @change="importLab($event,'TestSuite')">
+            <button v-if="fileAccess" @click="suitePicker?.click()">匯入 TestSuite</button>
+            <button v-if="fileAccess" @click="downloadYaml('tests.yaml',suite)">匯出 TestSuite</button>
+            <label>tests.yaml<textarea v-model="suite" spellcheck="false"/></label>
+          </div>
         </template>
         <section aria-live="polite">
           <b>{{ playground?'jq 輸出':name ? name+' · 模擬回應':'整套驗證結果' }}</b>
