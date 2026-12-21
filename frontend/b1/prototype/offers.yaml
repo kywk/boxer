@@ -1,0 +1,51 @@
+apiVersion: boxer/v1
+kind: TestSuite
+metadata: {name: offer-tests}
+spec:
+  composition: offer-selection
+  environment: sandbox
+  cases:
+    - name: vip
+      request: {method: GET, path: /offers/vip}
+      mocks:
+        vip: [{status: 200, body: {source: vip, percent: 25}}]
+      expect:
+        calls:
+          vip: {count: 1, method: GET, path: /discount/vip}
+        response:
+          status: 200
+          headers: {Content-Type: application/json}
+          body: {tier: vip, offer: {source: vip, percent: 25}}
+    - name: business
+      request: {method: GET, path: /offers/business}
+      mocks:
+        business: [{status: 200, body: {source: business, percent: 15}}]
+      expect:
+        calls:
+          business: {count: 1, method: GET, path: /discount/business}
+        response:
+          status: 200
+          headers: {Content-Type: application/json}
+          body: {tier: business, offer: {source: business, percent: 15}}
+    - name: member
+      request: {method: GET, path: /offers/member}
+      mocks:
+        member: [{status: 200, body: {source: member, percent: 10}}]
+      expect:
+        calls:
+          member: {count: 1, method: GET, path: /discount/member}
+        response:
+          status: 200
+          headers: {Content-Type: application/json}
+          body: {tier: member, offer: {source: member, percent: 10}}
+    - name: guest
+      request: {method: GET, path: /offers/guest}
+      mocks:
+        standard: [{status: 200, body: {source: standard, percent: 0}}]
+      expect:
+        calls:
+          standard: {count: 1, method: GET, path: /discount/standard}
+        response:
+          status: 200
+          headers: {Content-Type: application/json}
+          body: {tier: guest, offer: {source: standard, percent: 0}}

@@ -32,11 +32,12 @@ export function composition(snapshot: any) {
   return source
 }
 
-export function changes(source: string, draft: string) {
+export function changes(source: string, draft: string, snapshot?: any) {
   const base = decode(source)
   const next = decode(draft)
   delete next.editor
-  const diff = checkNodes(next.spec.nodes,base.spec.nodes)
+  const diff = checkNodes(next.spec.nodes,base.spec.nodes,snapshot?.flowEditing)
+  if (snapshot?.flowEditing) validateGraph({...aggregate(snapshot.config), nodes:next.spec.nodes},snapshot.route)
   base.spec.nodes = next.spec.nodes
   if (!same(base,next)) throw Error('無法回寫節點以外的變更')
   return {nodes:next.spec.nodes, diff, draft}

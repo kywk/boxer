@@ -2,6 +2,7 @@ package konggen
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -65,6 +66,10 @@ func validateTarget(f *flow, raw []map[string]any) error {
 			if len(n.JQ) > 4096 {
 				return fmt.Errorf("node %s: unsupported jq mode or size", n.ID)
 			}
+		case "branch", "switch", "merge":
+			if err := validateFlowControl(f, field(src, "nodes").Content[i], n); err != nil {
+				return err
+			}
 		case "service_request":
 		case "response":
 			if n.Status != 0 && n.Status < 200 || len(n.Headers) > 0 && (len(n.Headers) != 1 || n.Headers["Content-Type"] != "application/json") {
@@ -75,13 +80,52 @@ func validateTarget(f *flow, raw []map[string]any) error {
 		}
 		for field := range raw[i] {
 			switch field {
-			case "id", "type", "service", "method", "path", "inputs", "jq", "outputMode", "status", "headers", "after", "timeoutMs", "retry":
+			case "id", "type", "service", "method", "path", "inputs", "jq", "outputMode", "status", "headers", "after", "timeoutMs", "retry",
+				"then", "else", "cases", "branches", "mode", "key":
 			default:
 				return fmt.Errorf("node %s: unsupported field %s", n.ID, field)
 			}
 		}
 	}
 
+	return nil
+}
+
+var inputName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+
+// Core validation already checked the node shape, targets and cycles.
+// Kong accepts fewer call fields and caps each collection independently.
+func validateFlowControl(f *flow, node *yaml.Node, n composition.Node) error {
+	if n.Type != "merge" && (len(n.JQ) > 4096 || restrictedProgram(n.JQ)) {
+		return unsupported(f, field(node, "jq"), n.ID, "jq", "unsupported Kong condition")
+	}
+	for _, name := range []string{"inputs", "then", "else", "cases", "branches"} {
+		value := field(node, name)
+		if value == node {
+			continue
+		}
+		refs := value.Content
+		if value.Kind == yaml.MappingNode {
+			refs = nil
+			for i := 1; i < len(value.Content); i += 2 {
+				if name == "inputs" && !inputName.MatchString(value.Content[i-1].Value) {
+					return unsupported(f, value.Content[i-1], n.ID, name, "expected a Kong input name")
+				}
+				refs = append(refs, value.Content[i])
+			}
+		} else if value.Kind == yaml.ScalarNode {
+			refs = []*yaml.Node{value}
+		}
+		if len(refs) > 50 {
+			return unsupported(f, value, n.ID, name, "maximum 50 references")
+		}
+		for _, ref := range refs {
+			id, part, has := strings.Cut(ref.Value, ".")
+			if has && id != "request" && part != "body" && part != "status" {
+				return unsupported(f, ref, n.ID, name, "expected a node or a call body/status")
+			}
+		}
+	}
 	return nil
 }
 

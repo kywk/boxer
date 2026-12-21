@@ -87,16 +87,16 @@ async function patch(req, res, path) {
     requireThat(writable, 403)
     requireThat(req.headers['if-match'] === etag, 412)
     const config = aggregate(plugin.config)
-    let diff
+    const programs = new Map(config.nodes.map(n => [n.id,n.jq]))
     try {
       const body = JSON.parse(Buffer.concat(chunks).toString())
-      diff = checkNodes(body.config.nodes, config.nodes)
+      const diff = checkNodes(body.config.nodes, config.nodes, true)
       config.nodes = body.config.nodes
       validateGraph(config, route)
       requireThat(diff.length && canonical(body) === canonical({config}))
     } catch { requireThat(false, 422) }
-    for (const change of diff) {
-      if (change.field.endsWith('.jq')) requireThat(await compile(change.after), 422)
+    for (const node of config.nodes) {
+      if (node.jq && node.jq !== programs.get(node.id)) requireThat(await compile(node.jq), 422)
     }
     // A lost response can leave a write in flight. Fail closed until the
     // operator reconciles Kong state and restarts this single writer.
@@ -147,7 +147,10 @@ async function handle(req, res) {
     requireThat(read, 405)
     const {plugin,etag,writable} = await snapshot(path)
     res.setHeader('ETag', etag)
-    if (writable) res.setHeader('Boxer-Write','conditional-patch')
+    if (writable) {
+      res.setHeader('Boxer-Write','conditional-patch')
+      res.setHeader('Boxer-Flow','v1')
+    }
     return json(res,plugin)
   }
   requireThat(read,405)

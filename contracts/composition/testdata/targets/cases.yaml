@@ -265,3 +265,12 @@
   targets:
     go: {decision: reject, node: customer, field: path}
     kong: {decision: reject, node: customer, field: path}
+
+- id: flow-control
+  variant: nested
+  flow: flow-control.yaml
+  environment: ../../../../docs/composition/examples/environment.yaml
+  semantic: accept
+  targets:
+    go: {decision: accept}
+    kong: {decision: accept}

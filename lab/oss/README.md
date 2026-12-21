@@ -4,7 +4,16 @@
 
 從 Plugins 開啟綁定 customer-overview 的 boxer 實例，點右下角「全螢幕開啟 Editor」。切到 Split，將 result 的 status 從 200 改成 201，按「預覽差異」→「儲存至此實例…」並確認。到[驗收頁](http://127.0.0.1:39100/demo)查詢 C001，應收到 201，測完可改回 200。請勿使用 Manager 原生 Save。返回後重新整理以取得最新資料。
 
-此環境只開放 aggregate 既有 jq 程式與 response 狀態碼。proxy 僅預覽和匯出。一般 Manager 寫入均關閉。編輯器內測試使用 Mock，儲存後才會改變實際代理行為。模擬訂單不入庫。
+此環境允許 aggregate 新增、修改及移除 branch、switch、merge，並修改既有 jq 與 response 的輸入、jq 程式及回應狀態碼。HTTP 呼叫設定與服務綁定固定。proxy 僅預覽和匯出。一般 Manager 寫入均關閉。編輯器內測試使用 Mock，儲存後才會改變實際代理行為。模擬訂單不入庫。
+
+## 驗收條件分流
+
+開啟 [offer-selection](http://127.0.0.1:39102/plugins/boxer/892c86f5-fef1-45fe-acf4-5ffb1db7f0d5/edit)，按「全螢幕開啟 Editor」。選擇節點可編輯，從「＋ 流程控制」可新增。畫布由左至右顯示資料相依，虛線代表條件選取的來源。
+
+1. `isVip` 用 If / Else 比對等級。True 選取 `vip.body`，False 才執行 `byTier`。簡易條件可加 AND 或 OR，產生後按「套用 jq」。
+2. `byTier` 用 Switch 比對 business、member，Default 取 `standard.body`。在「執行測試」選 vip、business、member、guest 或清空案例一次驗證四種等級。
+3. `combine` 用 Merge 將等級與選中的優惠組成物件。若把所有 API 都接到 Merge 或判斷式的輸入，就會要求每個 API 都執行。僅需單一路徑時請接條件節點的輸出。
+4. 在驗收頁切換四個等級，預設折扣百分比分別是 25、15、10、0。儲存會先核對變更與版本，既有草稿請在重新整理前匯出。
 
 ## 從隔離副本啟動
 
@@ -19,10 +28,11 @@ sh ui/lab/oss/stage.sh
 docker compose run --rm init
 docker compose up -d --wait
 node --env-file=.env ui/lab/oss/manager-read.mjs
+node --env-file=.env --experimental-strip-types ui/lab/oss/verify-flow.mjs
 node --env-file=.env --experimental-strip-types ui/lab/oss/verify.mjs
 ```
 
-`manager-read.mjs` 檢查從 Plugins 與 Route 進入時的設定是否一致，並確認錯誤綁定和經 Route 修改均遭拒。`verify.mjs` 會暫改範例 jq 與狀態碼並還原，僅在無人使用的初始環境執行。後續啟停使用 `docker compose down` 和 `docker compose up -d --wait`，保留 docker/postgres 與 .env。請勿重新匯入範例覆蓋編輯成果。
+`manager-read.mjs` 檢查從 Plugins 與 Route 進入時的設定是否一致，並確認錯誤綁定和經 Route 修改均遭拒。`verify-flow.mjs` 比對四次請求前後的上游計數，需避免並行流量。加上 `--write` 會暫改條件、插入節點並還原。`verify.mjs` 會暫改客戶概覽 jq 與狀態碼並還原。寫入測試僅在無人使用的初始環境執行。後續啟停使用 `docker compose down` 和 `docker compose up -d --wait`，保留 docker/postgres 與 .env。請勿重新匯入範例覆蓋編輯成果。
 
 ## 寫入邊界
 

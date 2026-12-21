@@ -1,5 +1,7 @@
 # B4 U1　Manager 與共用 Editor
 
+本機 Kong OSS 3.9.1 請依[驗收環境說明](../../lab/oss/README.md)安裝。此版本使用無 workspace 前綴的 API 和 /edit 頁面。只有支援條件寫入、通過驗證且額外宣告 `Boxer-Flow: v1` 的 aggregate 實例可以編輯分支、合併及對應。其餘宿主沿用下方的欄位限制。
+
 適用於 Kong Enterprise 3.10.0.0 GUI，安裝程式會檢查 build.sha1 與入口。從本目錄使用[離線部署流程](../../docs/composition/deployment.md)已校驗的 UI 套件。將 `prefix` 設為實際安裝父目錄，宿主腳本與 UI 須來自同一版原始碼，輸出路徑須尚未存在。
 
 ```sh
@@ -32,7 +34,7 @@ test -s "$web/engine/boxer.wasm" && test -s "$web/engine/worker.js" &&
 
 - 入口與開啟時各讀一次。舊 plan 驗證 SHA-256 與 planVersion 1，保持唯讀。Route 綁定的 aggregate 與 proxy 依 [Kong 圖契約](../../kong/plugins/boxer/graph.lua) 和 [路徑產生規則](../../contracts/composition/konggen/write.go) 核對。支援 call、jq、service_request、response、after 與執行上限。保留節點順序與省略欄位，以原服務表核對 Composition YAML 往返。服務網址不寫入 Composition，部署時需另備 Environment。
 - 無法無損還原的圖僅顯示與匯出原設定 JSON。綁定不符或無權讀取時停止。Service 層級的外掛不在此入口範圍內。proxy 的上游 Service 不在現有條件寫入契約內，只提供草稿、預覽與匯出，不保證線上 Service 與設定相符。
-- 草稿保存在頁面記憶體，同頁同版本重開可接續。匯出保留當前草稿文字，包括未通過驗證的修改。選「預覽差異」後，aggregate 僅允許修改既有 jq 節點的 jq 與 response 節點的 status。宿主會再次比對並要求確認。其他圖或綁定變更只能匯出，版面與註解不回寫。jq 語法與執行政策仍須由伺服器驗證。
+- 草稿保存在頁面記憶體，同頁同版本重開可接續。匯出保留當前草稿文字，包括未通過驗證的修改。選「預覽差異」後，未宣告 Boxer-Flow 的 aggregate 僅允許修改既有 jq 節點的 jq 與 response 節點的 status。宿主會再次比對並要求確認。其他圖或綁定變更只能匯出，版面與註解不回寫。jq 語法與執行政策仍須由伺服器驗證。
 - DB-less 或缺少安全寫入能力時僅匯出。禁止以 /config 取代整份設定。
 
 ## Manager API 契約

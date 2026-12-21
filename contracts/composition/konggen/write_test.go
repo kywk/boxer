@@ -1,6 +1,7 @@
 package konggen
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -130,5 +131,75 @@ func TestWriteGatewayRetry(t *testing.T) {
 func TestRepeatedParameterBoundaries(t *testing.T) {
 	if repeatedParameter(strings.Split("/x/x/{id}/{ID}/prefix{id}/{id}suffix", "/")) {
 		t.Fatal("only identical whole parameter segments should count as duplicates")
+	}
+}
+
+func TestFlowControlExport(t *testing.T) {
+	src, err := os.ReadFile("../testdata/targets/flow-control.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := os.ReadFile("../../../docs/composition/examples/environment.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := composition.Parse[composition.Environment]("env", env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parse := func(s string) *flow {
+		t.Helper()
+		f, err := composition.Parse[composition.Flow]("flow.yaml", []byte(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	f := parse(string(src))
+	dir := t.TempDir()
+	if err := Write(dir, f, e); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "kong.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Routes []struct {
+			Plugins []struct {
+				Config struct {
+					Nodes    []composition.Node
+					Services map[string]string
+				}
+			}
+		}
+	}
+	if err := yaml.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	got := out.Routes[0].Plugins[0].Config
+	if !reflect.DeepEqual(got.Nodes, f.Spec.Nodes) || len(got.Services) != 2 {
+		t.Fatalf("lost branch references, order or dependencies: %+v", got)
+	}
+	var cases []string
+	for i := 0; i < 51; i++ {
+		cases = append(cases, fmt.Sprintf("case%d: policies.body", i))
+	}
+	const original = `"1": policies.body, "true": policies.body`
+	full := strings.Replace(string(src), original, strings.Join(cases[:50], ", "), 1)
+	if err := Write(t.TempDir(), parse(full), e); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ from, to, field string }{
+		{".code == 200", ".code as $c | $c == 200", "jq"},
+		{original, strings.Join(cases, ", "), "cases"},
+		{"items: indexed", "line-items: indexed", "inputs"},
+		{"then: selectPolicy", "then: customer.headers", "then"},
+		{"[combined, empty]", "[" + strings.Repeat("empty, ", 50) + "empty]", "branches"},
+	} {
+		bad := parse(strings.Replace(string(src), tc.from, tc.to, 1))
+		if err := Write(t.TempDir(), bad, e); err == nil || !strings.Contains(err.Error(), "[kong]") || !strings.Contains(err.Error(), tc.field) {
+			t.Errorf("expected Kong rejection of %s, got %v", tc.field, err)
+		}
 	}
 }

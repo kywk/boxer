@@ -12,6 +12,9 @@ pre{padding:16px;background:#142f38;color:#dcfff6;overflow:auto;border-radius:8p
 <small>KONG OSS 3.9.1　/　BOXER 0.6.0</small>
 <h1>Boxer API 驗收</h1>
 請求會經過本機 Kong 和 Boxer，後端採用模擬資料。訂單不會寫入資料庫。
+<section><h2>條件分流與合併</h2>先用 If-Else 判斷 VIP，其餘由 Switch 選擇優惠。Merge 會合併客戶等級與選中的優惠。<p>
+<select aria-label="客戶等級" id="tier"><option value="vip">VIP</option><option value="business">企業</option><option value="member">會員</option><option value="guest">訪客（預設）</option></select>
+<button id="offer">查詢優惠</button><pre>GET /offers/vip</pre></section>
 <section><h2>客戶概覽</h2>合併客戶與保單資料，只保留有效保單 P001。<p>
 <button id="customer">查詢 C001</button><pre>GET /customers/C001/overview</pre></section>
 <section><h2>訂單試算</h2>Boxer 會整理請求本文，轉送訂單後再查價、加稅。<p>
@@ -30,5 +33,6 @@ async function send(btn,path,data){
  }catch(e){out.textContent+=e.message}finally{btn.disabled=false}
 }
 document.querySelector('#customer').onclick=e=>send(e.currentTarget,'/customers/C001/overview')
+document.querySelector('#offer').onclick=e=>send(e.currentTarget,'/offers/'+document.querySelector('#tier').value)
 document.querySelector('#order').onclick=e=>send(e.currentTarget,'/orders/'+document.querySelector('#region').value,{item:document.querySelector('#item').value})
 </script></html>

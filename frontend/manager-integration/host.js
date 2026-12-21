@@ -85,7 +85,7 @@ function sync() {
     function send(type, extra = {}) {
       const {workspace, instanceId, routeId, version, config, route, writable} = snapshot
       frame.contentWindow.postMessage({channel, type, workspace, instanceId, routeId, version,
-        config, route, writable, source:null, ...extra}, location.origin)
+        config, route, writable, flowEditing:snapshot.flowEditing, source:null, ...extra}, location.origin)
     }
     async function receive(event) {
       if (!active() || modal !== dialog || !accepts(event, frame.contentWindow, location.origin, context.instanceId)) return
@@ -107,7 +107,7 @@ function sync() {
       }
       saving = back.disabled = true
       try {
-        const diff = checkNodes(data.nodes, aggregate(snapshot.config).nodes)
+        const diff = checkNodes(data.nodes, aggregate(snapshot.config).nodes, snapshot.flowEditing)
         if (!diff.length || !window.confirm('確認更新 Boxer 實例 ' + snapshot.instanceId +
             ' 的節點設定？\n' + JSON.stringify(diff,null,2))) {
           send('cancel')

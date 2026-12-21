@@ -31,7 +31,8 @@ export function useSelection(
   function resetSelection() {
     marks.value = []
     clipboard.value = []
-    selected.value = graph.value.nodes.find(n => n.type === 'jq')?.id ?? graph.value.nodes[0]?.id ?? ''
+    selected.value = graph.value.nodes.find(n => n.type==='branch'||n.type==='switch')?.id
+      ?? graph.value.nodes.find(n => n.type === 'jq')?.id ?? graph.value.nodes[0]?.id ?? ''
   }
   resetSelection()
   watch(graph, () => {

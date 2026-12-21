@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, useTemplateRef, nextTick, onMounted } from 'vue'
-import { output, library, type Graph, type Kind, type Point, type Step } from './document'
+import { output, library, targets, names, rows, type Graph, type Kind, type Point, type Step } from './document'
 
 const {graph,locked} = defineProps<{graph:Graph, marks?:string[], locked:boolean, pinned:boolean, status:Record<string,string>}>()
 const selected = defineModel<string>({required:true})
@@ -16,16 +16,17 @@ const folded = shallowRef(new Set<string>())
 const point = (id:string) => moving.value?.id===id ? moving.value.p : graph.positions.get(id)!
 const size = computed(() => ({
   width: Math.max(360,...graph.nodes.map(n => point(n.id).x+250)),
-  height: Math.max(320,...graph.nodes.map(n => point(n.id).y+180+34*Object.keys(n.inputs ?? {}).length)),
+  height: Math.max(320,...graph.nodes.map(n => point(n.id).y+180+34*rows(n))),
 }))
 const visible = computed(() => graph.edges.filter(e => filter.value==='全部' ||
   (filter.value==='相關' ? [e.from,e.to].includes(selected.value) : e.control ? filter.value==='控制':filter.value==='資料')))
 function curve(e:Graph['edges'][number]) {
   const a=point(e.from), b=point(e.to)
   const n=graph.nodes.find(n=>n.id===e.to)!
-  const row=Object.keys(n.inputs ?? {}).indexOf(e.key)
+  const inputs=Object.keys(n.inputs ?? {})
+  const row=e.target===undefined?inputs.indexOf(e.key):inputs.length+e.target
   const x=a.x+210, y=a.y+(folded.value.has(e.from)?24:80)
-  const end=b.y+(folded.value.has(e.to)||e.control?24:114+row*34)
+  const end=b.y+(folded.value.has(e.to)||row<0?24:114+row*34)
   const d=Math.max(42,Math.abs(b.x-x)/2)
   return `M${x} ${y} C${x+d} ${y} ${b.x-d} ${end} ${b.x} ${end}`
 }
@@ -69,6 +70,13 @@ function connect(n:Step,key:string,ref=pending.value) {
   } catch (err) { emit('error',String(err)) }
   pending.value=''
 }
+function connectChoice(n:Step,i:number,ref=pending.value) {
+  if (locked) return
+  if (!ref) {selected.value=n.id;return}
+  try {emit('change',graph.connectTarget(n.id,i,ref),n.id)}
+  catch(e){emit('error',String(e))}
+  pending.value=''
+}
 function choose(n:Step) {
   const target=graph.nodes.find(t=>t.id===selected.value)
   if (target && target.inputs?.[n.id]===null) connect(target,n.id,output(n))
@@ -90,8 +98,12 @@ defineExpose({add,reveal,fit})
 <template>
   <div class="canvas" @contextmenu.prevent="emit('commands')" @keydown.esc="pending=''">
     <div class="tools">
-      <button v-for="(_,kind) in library" :key="kind" :disabled="locked" :draggable="!locked"
-        @dragstart="$event.dataTransfer?.setData('boxer/kind',kind)" @click="add(kind)">＋ {{ kind==='call'?'HTTP':kind }}</button>
+      <button v-for="kind in (['call','jq','response'] as const)" :key="kind" :disabled="locked" :draggable="!locked"
+        @dragstart="$event.dataTransfer?.setData('boxer/kind',kind)" @click="add(kind)">＋ {{ names[kind] }}</button>
+      <select aria-label="新增流程控制" :disabled="locked" @change="add(($event.target as HTMLSelectElement).value); ($event.target as HTMLSelectElement).selectedIndex=0">
+        <option disabled selected>＋ 流程控制</option>
+        <option v-for="kind in (['branch','switch','merge'] as const)" :value="kind">{{ names[kind] }}</option>
+      </select>
       <details class="custom">
         <summary>其他類型</summary>
         <form @submit.prevent="add(custom.trim())">
@@ -121,14 +133,17 @@ defineExpose({add,reveal,fit})
             <button :aria-label="'折疊 '+n.id" @click="folded=new Set(folded.has(n.id)?[...folded].filter(id=>id!==n.id):[...folded,n.id])">{{ folded.has(n.id)?'＋':'−' }}</button>
           </div>
           <template v-if="!folded.has(n.id)">
-            <small>{{ n.method || n.type }} · {{ n.service || n.status || n.path || 'JSON' }}</small>
+            <small>{{ n.method || names[n.type as Kind] || n.type }} · {{ n.service || n.status || n.path || n.mode || n.jq || 'JSON' }}</small>
             <button class="port" :disabled="locked" :draggable="!locked" :aria-pressed="pending===output(n)"
               @dragstart="pending=output(n); $event.dataTransfer?.setData('text/plain',pending)" @dragend="pending=''" @click="choose(n)">⠿ {{ output(n) }} ●</button>
             <button v-for="(ref,key) in n.inputs" :key="key" class="target" :disabled="locked" :title="String(ref??'待對應')"
               :class="{hover:pending && !pending.startsWith(n.id+'.') && pending!==n.id,bad:!ref}"
               @dragover.prevent @drop.prevent.stop="connect(n,String(key),$event.dataTransfer?.getData('text/plain'))"
               @click="connect(n,String(key))">{{ ref?'●':'＋' }} {{ key }} · {{ ref || '待對應' }}</button>
-            <button v-if="pending && pending!==output(n)" class="target" :disabled="locked"
+            <button v-for="(target,i) in targets(n)" :key="i" class="target choice" :disabled="locked" :title="target.ref"
+              @dragover.prevent @drop.prevent="connectChoice(n,i,$event.dataTransfer?.getData('text/plain'))"
+              @click="connectChoice(n,i)"><b>{{ target.label }}</b> · {{ target.ref || '選擇來源' }}</button>
+            <button v-if="pending && pending!==output(n) && !(n.type==='merge' && n.mode!=='named')" class="target" :disabled="locked"
               @dragover.prevent @drop.prevent.stop="connect(n,pending.split('.')[0])" @click="connect(n,pending.split('.')[0])">＋ 新輸入</button>
             <small>{{ pinned && n===graph.nodes.find(s=>s.type==='call')?'⚑ 示範 Pin':status[n.id] || '待執行' }}</small>
           </template>

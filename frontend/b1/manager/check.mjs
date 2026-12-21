@@ -150,3 +150,25 @@ capability = false
 await assert.rejects(save(a.api,await open(a),next),/匯出/)
 assert.equal(patches,4)
 console.log('PASS B3 proxy export, dynamic aggregate, B2 A 200→201 readback, B cancel unchanged, drift, 403/412, export-only')
+
+// The extra flow capability permits rewiring, never changing the HTTP calls.
+const flow = parse(readFileSync(new URL('../../../lab/oss/flow.yaml',import.meta.url),'utf8')).routes[0]
+const snapshot = {route:flow,routeId:flow.id,config:flow.plugins[0].config,flowEditing:true}
+const initial = composition(snapshot)
+const update = parse(initial)
+const choose = update.spec.nodes.find(n=>n.id==='byTier')
+choose.cases.guest = 'member.body'
+const review = () => changes(initial,stringify(update),snapshot)
+assert.deepEqual(review().diff.map(d=>d.field),['byTier.cases'])
+assert.throws(()=>changes(initial,stringify(update)),/回寫/)
+choose.cases.guest = 'isVip'
+assert.throws(review,/無法核對/)
+choose.cases.guest = 'missing'
+assert.throws(review,/無法核對/)
+delete choose.cases.guest
+update.spec.nodes.push({type:'branch',id:'pick',jq:'true',then:'combine',else:'member.body'})
+update.spec.nodes.find(n=>n.id==='result').inputs.body='pick'
+assert.deepEqual(review().diff.map(d=>d.field),['result.inputs','pick'])
+update.spec.nodes[0].path='/other'
+assert.throws(review,/回寫/)
+console.log('PASS flow capability, lazy-target cycles, missing refs, insert and rewire, frozen HTTP calls')

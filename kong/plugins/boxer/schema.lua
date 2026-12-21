@@ -6,7 +6,13 @@ local strings = { type="map", keys={type="string"}, values={type="string"} }
 local node = {
   type="record", fields={
     { id={type="string", required=true} },
-    { type={type="string", required=true, one_of={"call","jq","response","service_request"}} },
+    { type={type="string", required=true, one_of={"call","jq","branch","switch","merge","response","service_request"}} },
+    { ["then"]={type="string"} },
+    { ["else"]={type="string"} },
+    { cases=strings },
+    { branches={type="array", elements={type="string"}, len_min=1, len_max=50} },
+    { mode={type="string", one_of={"named","object","array","byKey"}} },
+    { key={type="string"} },
     { service={type="string"} },
     { method={type="string"} },
     { path={type="string"} },

@@ -194,3 +194,7 @@
   .bx.kong-editor .route-name {max-width:54vw}
   .bx.kong-editor .editor nav .fill {flex-basis:100%}
 }
+
+.bx .inspector .choice-row {display:flex;align-items:end;gap:6px;margin-bottom:8px}
+.bx .inspector .choice-row label {flex:1;min-width:0;margin:0;overflow-wrap:anywhere}
+.bx .diagram .choice b {color:var(--blue)}

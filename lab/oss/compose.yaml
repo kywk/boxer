@@ -35,7 +35,7 @@ services:
   init:
     <<: *gateway
     profiles: ["bootstrap"]
-    command: ["sh","-ec","kong migrations bootstrap && kong config db_import /demo/kong.yaml"]
+    command: ["sh","-ec","kong migrations bootstrap && kong config db_import /demo/kong.yaml && kong config db_import /demo/flow.yaml"]
   kong:
     <<: *gateway
     ports:

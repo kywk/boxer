@@ -26,6 +26,7 @@ export function checkJq(program) {
 
 const fields = {
   call:['service','method','path','timeoutMs','retry'], jq:['jq','outputMode'],
+  branch:['jq','then','else'], switch:['jq','cases','else'], merge:['mode','branches','key'],
   response:['status','headers'], service_request:[],
 }
 
@@ -79,6 +80,16 @@ export function validateGraph(c, route) {
     } else if (n.type === 'jq') {
       checkJq(n.jq)
       requireValid(['single','first','array'].includes(n.outputMode))
+    } else if (n.type === 'branch' || n.type === 'switch') {
+      checkJq(n.jq)
+      requireValid(typeof n.else === 'string')
+      if (n.type === 'branch') requireValid(typeof n.then === 'string')
+      else requireValid(record(n.cases) && Object.keys(n.cases).length > 0 && Object.keys(n.cases).length <= 50)
+    } else if (n.type === 'merge') {
+      if (n.mode === 'named') requireValid(keys.length && n.branches === undefined)
+      else requireValid(['object','array','byKey'].includes(n.mode) && !keys.length &&
+        Array.isArray(n.branches) && n.branches.length && n.branches.length <= 50)
+      requireValid(n.mode === 'byKey' ? typeof n.key === 'string' && n.key.length : n.key === undefined)
     } else {
       requireValid(keys.length === 1 && keys[0] === 'body')
       if (n.type === 'service_request') {
@@ -105,11 +116,15 @@ export function validateGraph(c, route) {
       if (!control && (ref === 'request.body' || (ref.startsWith('request.path.') && params.has(ref.slice(13))) ||
           (proxy && phase !== 'before' && ref === 'service_response.body'))) return
       const dep = index.get(ref.split('.')[0])
-      requireValid(dep && ['jq','call'].includes(dep.type) && (ref === dep.id ||
+      requireValid(dep && ['jq','call','branch','switch','merge'].includes(dep.type) && (ref === dep.id ||
         (!control && dep.type === 'call' && [dep.id+'.body',dep.id+'.status'].includes(ref))))
       visit(dep, phase)
     }
     for (const ref of Object.values(n.inputs ?? {})) edge(ref,false)
+    if (n.type === 'branch') edge(n.then,false)
+    if (n.type === 'branch' || n.type === 'switch') edge(n.else,false)
+    for (const ref of Object.values(n.cases ?? {})) edge(ref,false)
+    for (const ref of n.branches ?? []) edge(ref,false)
     for (const ref of n.after ?? []) edge(ref,true)
     if (phase !== 'unused' && n.type === 'call') calls++
     visiting.delete(n)

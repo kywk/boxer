@@ -50,7 +50,7 @@ function compare() {
   preview.value = true
   review.value = undefined
   try {
-    review.value = changes(host.value!.source!,host.value!.session!.text)
+    review.value = changes(host.value!.source!,host.value!.session!.text,snapshot.value)
     if (!blocked.value) note.value = review.value.diff.length ? '請核對下列變更' : '線上節點沒有差異'
   } catch { if (!blocked.value) note.value = '草稿超出支援範圍或格式有誤，請匯出 YAML' }
 }
@@ -84,12 +84,12 @@ if (parent !== window && instanceId && location.origin !== 'null') {
   </header>
   <section v-if="host && preview" class="preview">
     <p>{{ host.id }}</p>
-    <p>服務綁定不變，註解與版面只留在本頁草稿。僅能送審既有 jq 程式與回應狀態碼。</p>
+    <p>服務綁定不變，註解與版面只留在本頁草稿。{{ snapshot.flowEditing ? '可調整分支、合併、jq 和回應對應。上游呼叫設定固定。' : '僅能送審既有 jq 程式與回應狀態碼。' }}</p>
     <pre>{{ JSON.stringify(snapshot.config.services,null,2) }}</pre>
     <div v-if="!review" class="compare"><pre>{{ host.source }}</pre><pre>{{ host.session?.text }}</pre></div>
     <article v-for="row in review?.diff" :key="row.field">
       <h3>{{ row.field }}</h3>
-      <div class="compare"><pre>線上版本{{ '\n' + row.before }}</pre><pre>草稿{{ '\n' + row.after }}</pre></div>
+      <div class="compare"><pre>線上版本{{ '\n' + JSON.stringify(row.before,null,2) }}</pre><pre>草稿{{ '\n' + JSON.stringify(row.after,null,2) }}</pre></div>
     </article>
     <button v-if="snapshot.writable && !blocked && review?.diff.length" class="primary"
       :disabled="busy" @click="save">{{ busy ? '核對中…' : '儲存至此實例…' }}</button>

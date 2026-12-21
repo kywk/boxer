@@ -14,7 +14,7 @@ globalThis.fetch = (url, options={}) => {
   return request(url,{...options,headers:{authorization,origin,...options.headers}})
 }
 const plugins = (await (await fetch(api+'/plugins')).json()).data
-const id = plugins.find(p=>p.config.mode==='aggregate').id
+const id = plugins.find(p=>p.config.path==='/customers/{id}/overview').id
 const page = new URL(origin+'/plugins/boxer/'+id+'/edit')
 const ctx = target(page,'/',true)
 const url = endpoint({ADMIN_API_URL:api},page,ctx,true)

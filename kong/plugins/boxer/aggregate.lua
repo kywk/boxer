@@ -91,23 +91,103 @@ local function batch(ctx, nodes)
   return failure
 end
 
-local function schedule(ctx,phase,root)
+local function scalar(value)
+  local kind = type(value)
+  return kind=="string" or kind=="number" or kind=="boolean"
+end
+
+local function inputs(n, values)
+  local input = {}
+  for key,ref in pairs(n.inputs) do input[key]=values[ref] end
+  return input
+end
+
+local function merge(n, values)
+  -- Count repeated references too, before expanding arrays or named maps.
+  local remaining = 262144
+  for _,ref in pairs(n.branches or n.inputs) do
+    local raw = json.encode(values[ref])
+    if not raw or #raw>remaining then return end
+    remaining = remaining-#raw
+  end
+  if n.mode=="named" then return inputs(n,values) end
+  local out, rows = {}, {}
+  if n.mode~="object" then setmetatable(out,json.array_mt) end
+  for _,ref in ipairs(n.branches) do
+    local part = values[ref]
+    if type(part)~="table" then return end
+    if n.mode=="object" then
+      if getmetatable(part)==json.array_mt then return end
+      for key,value in pairs(part) do out[key]=value end
+    else
+      if getmetatable(part)~=json.array_mt then return end
+      for _,item in ipairs(part) do
+        if n.mode=="array" then
+          out[#out+1]=item
+        else
+          if type(item)~="table" or getmetatable(item)==json.array_mt then return end
+          local key = item[n.key]
+          if not scalar(key) then return end
+          if not rows[key] then
+            rows[key]={}
+            out[#out+1]=rows[key]
+          end
+          for k,v in pairs(item) do rows[key][k]=v end
+        end
+      end
+    end
+  end
+  return out
+end
+
+local function choose(n, value)
+  if n.type=="branch" then
+    if type(value)~="boolean" then return end
+    return value and n["then"] or n["else"]
+  end
+  if scalar(value) then return n.cases[tostring(value)] or n["else"] end
+end
+
+local function schedule(ctx,root)
   local values = ctx.values
+  -- Phase assignment validates all possible edges. At runtime, a conditional
+  -- target skipped before proxying may still be needed by the response.
+  local wanted, selected = {}, {}
+  local function demand(n)
+    if not n or wanted[n.id] or values[n.id]~=nil then return end
+    wanted[n.id]=true
+    for _,dep in pairs(n.deps) do demand(dep) end
+  end
+  demand(root)
   while values[root.id]==nil do
     local calls, progressed = {}, false
     for _,n in ipairs(ctx.plan.nodes) do
       if expired(ctx) then return 504 end
-      if n.phase==phase and values[n.id]==nil and ready(n,values) then
+      if wanted[n.id] and values[n.id]==nil and ready(n,values)
+          and (not selected[n.id] or values[selected[n.id]]~=nil) then
         progressed = true
         if n.type=="call" then
           calls[#calls+1] = n
           if #calls==ctx.plan.width then break end
-        elseif n.type=="jq" then
-          local input = {}
-          for key,ref in pairs(n.inputs) do input[key]=values[ref] end
-          local raw = jq.execute(n.jq,json.encode(input),n.outputMode,ctx.deadline)
-          if raw then values[n.id]=json.decode(raw) end
-          if values[n.id]==nil then return 502,"BOXER_MAPPING" end
+        elseif selected[n.id] then
+          values[n.id]=values[selected[n.id]]
+        elseif n.type=="jq" or n.choices then
+          local raw = jq.execute(n.jq,json.encode(inputs(n,values)),n.outputMode or "single",ctx.deadline)
+          local value = raw and json.decode(raw)
+          if value==nil then return 502,"BOXER_MAPPING" end
+          if n.choices then
+            local ref = choose(n,value)
+            if not ref then return 502,"BOXER_MAPPING" end
+            selected[n.id]=ref
+            demand(n.choices[ref])
+          else
+            values[n.id]=value
+          end
+        elseif n.type=="merge" then
+          local result = merge(n,values)
+          local encoded = result and json.encode(result)
+          if not encoded or #encoded>262144 then return 502,"BOXER_MAPPING" end
+          values[n.id]=result
         else
           values[n.id] = values[n.inputs.body]
         end
@@ -151,7 +231,7 @@ local function run(ctx)
   end
   if plan.upstream then
     if plan.before then
-      local status,code = schedule(ctx,"before",plan.before)
+      local status,code = schedule(ctx,plan.before)
       if status then return status,code end
       raw = json.encode(values[plan.before.id])
       if not raw or #raw>262144 then return 502,"BOXER_MAPPING" end
@@ -166,7 +246,7 @@ local function run(ctx)
     return
   end
   plan.status = plan.response.status
-  return schedule(ctx,"after",plan.response)
+  return schedule(ctx,plan.response)
 end
 
 local function resume(ctx)
@@ -185,7 +265,7 @@ local function resume(ctx)
     if value == nil then return 502 end
   end
   ctx.values["service_response.body"] = value
-  return schedule(ctx,"after",plan.response)
+  return schedule(ctx,plan.response)
 end
 
 local function execute(plan, pending)

@@ -87,7 +87,7 @@ go build -o ./boxer ./cmd/boxer
 
 若畫布可開但測試失敗，檢查 `dist/engine/` 下是否同時有 `boxer.wasm` 與 `worker.js`。缺檔時重跑 [WASM 建置](../../frontend/b1/engine/build.sh)與前端建置，再重啟 Editor。測試只使用 Mock，未開放 Live／Hybrid。
 
-**從 Kong Manager 開啟時**，需另有[宿主整合](../../frontend/manager-integration/README.md)。獨立頁面切換來源只會模擬 Manager。實例草稿保留在頁面記憶體，重新整理前請先匯出。可辨識的四節點聚合圖僅能送審 `compose.jq` 與 `result.status`，還需預覽差異、確認及宿主授權。舊 plan 唯讀，無法安全回寫時請匯出。
+**從 Kong Manager 開啟時**，需另有[宿主整合](../../frontend/manager-integration/README.md)。獨立頁面切換來源只會模擬 Manager。實例草稿保留在頁面記憶體，重新整理前請先匯出。一般授權宿主允許修改既有聚合圖的 jq 與回應狀態碼。[本機 OSS 驗收環境](../../lab/oss/README.md) 另支援新增、修改與移除 If / Else、Switch 及 Merge，儲存前須預覽差異並確認。舊 plan 唯讀，無法安全回寫時請匯出。
 
 ## Kong 雙外掛
 

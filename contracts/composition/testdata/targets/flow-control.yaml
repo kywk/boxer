@@ -1,0 +1,17 @@
+apiVersion: boxer/v1
+kind: Composition
+metadata: {name: choose-customer}
+spec:
+  mode: aggregate
+  endpoint: {method: GET, path: "/choose/{id}"}
+  nodes:
+    - {id: customer, type: call, service: customer-api, method: GET, path: "/customers/{id}", inputs: {id: request.path.id}}
+    - {id: policies, type: call, service: policy-api, method: GET, path: "/policies/{id}", inputs: {id: request.path.id}}
+    - {id: empty, type: jq, jq: '[]', outputMode: single}
+    - {id: selectPolicy, type: switch, inputs: {id: request.path.id}, jq: '.id', cases: {"1": policies.body, "true": policies.body}, else: empty}
+    - {id: choose, type: branch, inputs: {code: customer.status}, jq: '.code == 200', then: selectPolicy, else: empty}
+    - {id: combined, type: merge, mode: array, branches: [choose, empty]}
+    - {id: indexed, type: merge, mode: byKey, key: id, branches: [combined, empty]}
+    - {id: named, type: merge, mode: named, inputs: {items: indexed}}
+    - {id: joined, type: merge, mode: object, branches: [customer.body, named]}
+    - {id: result, type: response, status: 200, inputs: {body: joined}}

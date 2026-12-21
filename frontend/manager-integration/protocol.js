@@ -59,7 +59,7 @@ export async function read(api, context, signal, authorized = false) {
       res.headers.get('Boxer-Write') === 'conditional-patch'
     const version = await digest(canonical({api:String(api), p, route, etag}))
     return { ...context, routeId:route.id, route, version, etag, config:p.config,
-      source:null, writable, plugin:p }
+      source:null, writable, flowEditing:writable && res.headers.get('Boxer-Flow') === 'v1', plugin:p }
   }
   if (['mode','path','services','nodes','method','upstream','timeoutMs','maxCalls','maxConcurrent'].some(key => p.config?.[key] != null) ||
       typeof plan !== 'string' || typeof plan_hash !== 'string' || !/^[a-f0-9]{64}$/.test(plan_hash)) throw Error('執行計畫格式不符')
@@ -85,7 +85,8 @@ export function aggregate(config) {
   const compact = (record, nullable) => Object.fromEntries(Object.entries(record)
     .filter(([key,value]) => value !== null || !nullable.includes(key)))
   return { ...compact(config, ['plan','plan_hash','method','upstream','timeoutMs','maxCalls','maxConcurrent']), nodes:config.nodes.map(node => {
-    const n = compact(node, ['service','method','path','inputs','jq','outputMode','status','headers','after','timeoutMs','retry'])
+    const n = compact(node, ['service','method','path','inputs','jq','outputMode','status','headers','after','timeoutMs','retry',
+      'then','else','cases','mode','key','branches'])
     if (n.retry && typeof n.retry === 'object' && !Array.isArray(n.retry))
       n.retry = compact(n.retry, ['backoffMs','exponential','jitter','safe'])
     return n
@@ -100,13 +101,10 @@ export async function save(api, baseline, nodes, signal, authorized = () => true
   const current = await read(api, context, signal, true)
   if (!current.writable || current.version !== baseline.version) throw Error('版本衝突，請返回並重新開啟')
   const config = aggregate(current.config)
-  if (!checkNodes(nodes, config.nodes).length) throw Error('沒有差異')
+  if (!checkNodes(nodes, config.nodes, baseline.flowEditing && current.flowEditing).length) throw Error('沒有差異')
   if (!authorized()) throw Error('授權或實例已變更')
-  // Copy only reviewed scalars into the freshly fetched graph.
-  config.nodes.forEach((node,i) => {
-    if (node.type === 'jq') node.jq = nodes[i].jq
-    if (node.type === 'response') node.status = nodes[i].status
-  })
+  config.nodes = nodes
+  validateGraph(config, current.route)
   const res = await fetch(api, {
     method:'PATCH', credentials:'include', redirect:'error', signal,
     headers:{'Content-Type':'application/json', 'If-Match':current.etag},
@@ -124,7 +122,36 @@ export async function save(api, baseline, nodes, signal, authorized = () => true
   return after
 }
 
-export function checkNodes(nodes, original) {
+// Only the local flow writer allows rewiring. Keep every original upstream,
+// call parameter, execution constraint and response header immutable.
+function checkFlow(nodes, original) {
+  const flow = n => ['branch','switch','merge'].includes(n.type)
+  const fixed = list => list.filter(n => !flow(n)).map(n => {
+    if (!['jq','response'].includes(n.type)) return n
+    const copy = {...n}
+    delete copy.inputs
+    delete copy[n.type === 'jq' ? 'jq' : 'status']
+    return copy
+  })
+  if (!Array.isArray(nodes) || canonical(fixed(nodes)) !== canonical(fixed(original)))
+    throw Error('僅能回寫流程控制、資料對應、jq 與回應狀態碼')
+  const old = new Map(original.map(n => [n.id,n]))
+  const diff = []
+  for (const node of nodes) {
+    const prev = old.get(node.id)
+    old.delete(node.id)
+    if (!prev) diff.push({field:node.id, before:null, after:node})
+    else for (const key of new Set([...Object.keys(prev),...Object.keys(node)])) {
+      if (canonical(prev[key]) !== canonical(node[key]))
+        diff.push({field:node.id+'.'+key, before:prev[key] ?? null, after:node[key] ?? null})
+    }
+  }
+  for (const n of old.values()) diff.push({field:n.id,before:n,after:null})
+  return diff
+}
+
+export function checkNodes(nodes, original, flowEditing = false) {
+  if (flowEditing) return checkFlow(nodes, original)
   const expected = structuredClone(original)
   const diff = []
   if (!Array.isArray(nodes) || nodes.length !== expected.length) throw Error('節點數量已變更')

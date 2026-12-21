@@ -1,0 +1,44 @@
+_format_version: "3.0"
+routes:
+  - name: offer-selection
+    id: 6df6b8aa-1d27-402b-85f2-610e7b2cc932
+    methods: [GET]
+    paths: ["~/offers/[^/]+$"]
+    strip_path: false
+    plugins:
+      - name: boxer
+        id: 892c86f5-fef1-45fe-acf4-5ffb1db7f0d5
+        config:
+          mode: aggregate
+          path: /offers/{tier}
+          services:
+            customer-api: http://127.0.0.1:9101
+            policy-api: http://127.0.0.1:9102
+            orders: http://127.0.0.1:9103
+            catalog: http://127.0.0.1:9104
+          nodes:
+            - {id: vip, type: call, method: GET, service: catalog, path: /discount/vip}
+            - {id: business, type: call, method: GET, service: catalog, path: /discount/business}
+            - {id: member, type: call, method: GET, service: catalog, path: /discount/member}
+            - {id: standard, type: call, method: GET, service: catalog, path: /discount/standard}
+            - id: byTier
+              type: switch
+              inputs: {tier: request.path.tier}
+              jq: .tier
+              cases: {business: business.body, member: member.body}
+              else: standard.body
+            - id: isVip
+              type: branch
+              inputs: {tier: request.path.tier}
+              jq: '.tier == "vip"'
+              then: vip.body
+              else: byTier
+            - id: combine
+              type: merge
+              mode: named
+              inputs: {tier: request.path.tier, offer: isVip}
+            - id: result
+              type: response
+              status: 200
+              inputs: {body: combine}
+              headers: {Content-Type: application/json}

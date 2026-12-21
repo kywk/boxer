@@ -303,3 +303,51 @@ test('Manager 實例各自儲存，復原同步選取和追蹤有效性', async 
   assert.ok(!trace.stale.value)
   assert.ok(trace.status.value.policies)
 })
+
+const routing = `spec:
+  nodes:
+    - {id: a, type: call, service: test, method: GET, path: /a}
+    - {id: b, type: call, service: test, method: GET, path: /b}
+    - {id: pick, type: branch, jq: .vip, inputs: {vip: request.body}, then: a.body, else: b.body}
+    - {id: kind, type: switch, jq: .v, inputs: {v: request.body}, cases: {a: pick}, else: a.body}
+    - {id: join, type: merge, mode: object, branches: [kind, pick]}
+    - {id: result, type: response, inputs: {body: join}}`
+
+test('條件來源、合併與循環檢查',()=>{
+  const g=graph(routing)
+  assert.deepEqual(g.problems,[])
+  assert.equal(g.edges.filter(e=>e.control).length,4)
+  assert.throws(()=>g.connectTarget('pick',0,'join'),/循環/)
+  assert.equal(graph(g.connectTarget('kind',1,'b.body')).nodes[3].else,'b.body')
+  assert.equal(graph(g.clear('join')).nodes[4].branches.length,2)
+  const named=graph(g.mergeMode(g.nodes[4],'named'))
+  assert.deepEqual(named.nodes[4].inputs,{item1:'kind',item2:'pick'})
+  assert.deepEqual(graph(named.mergeMode(named.nodes[4],'array')).nodes[4].branches,['kind','pick'])
+})
+
+test('控制節點改名與貼上保留條件引用',()=>{
+  const g=graph(routing)
+  const renamed=graph(g.rename('a','customer').text)
+  assert.equal(renamed.nodes[2].then,'customer.body')
+  assert.deepEqual(renamed.nodes[3].cases,{a:'pick'})
+  assert.equal(renamed.nodes[3].else,'customer.body')
+  const copied=graph(g.paste(g.nodes.map(node=>({node,p:g.positions.get(node.id)}))).text)
+  assert.equal(copied.nodes[8].then,'a_copy1.body')
+  assert.equal(copied.nodes[9].cases.a,'pick_copy1')
+  assert.deepEqual(copied.nodes[10].branches,['kind_copy1','pick_copy1'])
+})
+
+test('優惠分流 · 由 Kong 還原流程，四個案例只執行命中呼叫', {
+  skip: !existsSync(wasm) && '需先建置 engine', timeout:15000
+},async()=>{
+  const {parse} = await import('yaml')
+  const {composition} = await import('./manager/aggregate.ts')
+  const file = path => readFileSync(new URL(path,import.meta.url),'utf8')
+  const route = parse(file('../../lab/oss/flow.yaml')).routes[0]
+  const flow = composition({route,routeId:route.id,config:route.plugins[0].config})
+  const env = file('./prototype/offer-environment.yaml')
+  const suite = file('./prototype/offers.yaml')
+  const {mocks,request} = fixtures(suite,'guest')
+  assert.deepEqual(sampleInputs({tier:'request.path.tier'},mocks,'/offers/{tier}',request.path),{tier:'guest'})
+  assert.deepEqual(await execute({op:'simulate',flow,env,suite}),{passed:4})
+})

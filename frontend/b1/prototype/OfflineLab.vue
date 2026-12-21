@@ -3,16 +3,20 @@ import { computed, shallowRef, useTemplateRef, watch } from 'vue'
 import { simulate, runJQ } from '../engine'
 import environment from './environment.yaml?raw'
 import tests from './tests.yaml?raw'
+import offers from './offers.yaml?raw'
+import offerEnvironment from './offer-environment.yaml?raw'
 import { fixtures, sampleInputs, type Pin } from './offline'
 import type { Step } from './document'
 
-const props = defineProps<{source:string, composition:string, node?:Step, calls:Step[], locked:boolean, blocked:boolean}>()
+const props = defineProps<{source:string, composition:string, endpoint?:string, node?:Step, calls:Step[], locked:boolean, blocked:boolean}>()
 const emit = defineEmits<{apply:[filter:string]}>()
 const dialog = useTemplateRef('dialog')
 const playground = shallowRef(false)
-const env = shallowRef(environment)
-const suite = shallowRef(tests.replace('composition: customer-overview','composition: '+props.composition))
-const name = shallowRef('active-only')
+const hasFilter = computed(()=>['jq','branch','switch'].includes(props.node?.type??''))
+const offerDemo = props.composition === 'offer-selection'
+const env = shallowRef(offerDemo ? offerEnvironment : environment)
+const suite = shallowRef(offerDemo ? offers : tests.replace('composition: customer-overview','composition: '+props.composition))
+const name = shallowRef(offerDemo ? 'vip' : 'active-only')
 const target = shallowRef(props.calls[0]?.id ?? '')
 const pin = shallowRef<Pin>()
 const context = computed(()=>JSON.stringify([props.source,env.value,suite.value,name.value]))
@@ -42,13 +46,13 @@ function togglePin() {
 function loadInput() {
   clear()
   try {
-    const {mocks}=fixtures(suite.value,name.value,pin.value)
-    input.value=pretty(sampleInputs(props.node?.inputs??{},mocks))
+    const {mocks,request}=fixtures(suite.value,name.value,pin.value)
+    input.value=pretty(sampleInputs(props.node?.inputs??{},mocks,props.endpoint,request?.path))
   } catch (e) { input.value='{}'; error.value=String(e) }
 }
 function open(jq=false,draft?:string) {
   playground.value=jq
-  if (jq && props.node?.type==='jq') {
+  if (jq && hasFilter.value && props.node) {
     filter.value=draft??props.node.jq??'.'
     mode.value=props.node.outputMode??'single'
     loadInput()
@@ -56,7 +60,7 @@ function open(jq=false,draft?:string) {
   dialog.value?.showModal()
 }
 async function run() {
-  if (props.blocked || busy.value) return
+  if ((!playground.value && props.blocked) || busy.value) return
   clear()
   busy.value=true
   const start=performance.now()
@@ -97,8 +101,8 @@ defineExpose({open,runSuite})
       <div class="strip">
         <template v-if="playground">
           <label>輸出模式 <select v-model="mode"><option>single</option><option>first</option><option>array</option></select></label>
-          <button v-if="node?.type==='jq'" @click="loadInput">載入 {{ name }} 首筆 Mock</button>
-          <button v-if="node?.type==='jq'" :disabled="locked || !filter.trim()" @click="emit('apply',filter); dialog?.close()">只套用 jq 至 {{ node.id }}</button>
+          <button v-if="hasFilter" @click="loadInput">載入 {{ name }} 首筆 Mock</button>
+          <button v-if="hasFilter && node" :disabled="locked || !filter.trim()" @click="emit('apply',filter); dialog?.close()">只套用 jq 至 {{ node.id }}</button>
         </template>
         <template v-else>
           <label>案例 <input v-model.trim="name" size="14" placeholder="留空只驗整套"></label>
@@ -106,7 +110,7 @@ defineExpose({open,runSuite})
           <button :aria-pressed="!!pin" @click="togglePin">{{ pin?'解除 Pin '+pin.id:'Pin Mock' }}</button>
         </template>
         <span class="fill"></span>
-        <button class="primary" :disabled="blocked" @click="run">{{ busy?'運算中…':playground?'執行 jq':'Run TestSuite' }}</button>
+        <button class="primary" :disabled="blocked && !playground" @click="run">{{ busy?'運算中…':playground?'執行 jq':'Run TestSuite' }}</button>
       </div>
       <details v-if="pin">
         <summary :class="{bad:stale}">{{ stale?'⚠ Pin 可能過期，仍沿用快照':'固定 Mock 快照' }} · {{ pin.name }} / {{ pin.id }}</summary>

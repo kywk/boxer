@@ -6,6 +6,9 @@ local reserved = {request=true, response=true, service_request=true, service_res
 local fields = {
   call={service=true, method=true, path=true, timeoutMs=true, retry=true},
   jq={jq=true, outputMode=true},
+  branch={jq=true, ["then"]=true, ["else"]=true},
+  switch={jq=true, cases=true, ["else"]=true},
+  merge={mode=true, key=true, branches=true},
   service_request={},
   response={status=true, headers=true},
 }
@@ -86,6 +89,24 @@ local function indexNodes(nodes, plan, proxy)
     elseif n.type=="jq" then
       assert(jq.safe(n.jq))
       assert(n.outputMode=="single" or n.outputMode=="array" or n.outputMode=="first")
+    elseif n.type=="branch" or n.type=="switch" then
+      assert(jq.safe(n.jq) and n["else"])
+      if n.type=="branch" then
+        assert(n["then"])
+      else
+        local size = 0
+        for _ in pairs(n.cases) do size=size+1 end
+        assert(size>=1 and size<=50)
+      end
+      n.choices = {}
+    elseif n.type=="merge" then
+      if n.mode=="named" then
+        assert(count>0 and not n.branches and not n.key)
+      else
+        assert(count==0 and #n.branches>=1 and #n.branches<=50)
+        assert((n.mode=="object" or n.mode=="array") and not n.key
+          or n.mode=="byKey" and n.key and n.key~="")
+      end
     else
       assert(count==1 and n.inputs.body)
       if n.type=="service_request" then
@@ -110,7 +131,7 @@ end
 
 local function bindDependencies(nodes, index, params, proxy)
   for _,n in ipairs(nodes) do
-    local function edge(ref, control)
+    local function edge(ref, control, conditional)
       if not control then
         if ref=="request.body" or params[ref:match("^request%.path%.(%a[%w_]*)$")] then return end
         if proxy and ref=="service_response.body" then
@@ -120,13 +141,19 @@ local function bindDependencies(nodes, index, params, proxy)
       end
       local id = ref:match("^[^.]+")
       local dep = index[id]
-      assert(dep and (dep.type=="call" or dep.type=="jq"))
+      assert(dep and dep.type~="response" and dep.type~="service_request")
       assert(ref==id or not control and dep.type=="call" and
         (ref==id..".body" or ref==id..".status"))
-      n.deps[id] = dep
+      if conditional then n.choices[ref] = dep else n.deps[id] = dep end
     end
     for _,ref in pairs(n.inputs) do edge(ref,false) end
     for _,ref in ipairs(n.after or {}) do edge(ref,true) end
+    for _,ref in ipairs(n.branches or {}) do edge(ref,false) end
+    if n.choices then
+      edge(n["else"],false,true)
+      if n["then"] then edge(n["then"],false,true) end
+      for _,ref in pairs(n.cases or {}) do edge(ref,false,true) end
+    end
   end
 end
 
@@ -139,6 +166,7 @@ local function assignPhases(plan, proxy, maxCalls)
     assert(phase~="before" or not n.needsService)
     n.visiting = true
     for _,dep in pairs(n.deps) do visit(dep,phase) end
+    for _,dep in pairs(n.choices or {}) do visit(dep,phase) end
     n.visiting, n.phase = nil, phase
     if phase~="unused" and n.type=="call" then calls=calls+1 end
   end

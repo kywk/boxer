@@ -1,0 +1,6 @@
+apiVersion: boxer/v1
+kind: Environment
+metadata: {name: sandbox}
+spec:
+  services:
+    catalog: {provider: url, url: https://catalog.example.invalid}
