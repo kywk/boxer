@@ -37,10 +37,14 @@ def tree(root):
     return files
 
 
-def inventory(root, commit):
+def inventory(root, commit, source, listing):
+    sources = tree(Path(source))
+    expected = set(Path(listing).read_text().rstrip("\0").split("\0"))
+    require(sources.keys() == expected, "Archived sources differ from Git tree")
     files = tree(root)
     info = dict(sourceCommit=commit, version=files["VERSION"].decode().strip(),
                 kong=files["KONG_VERSION"].decode().strip(),
+                sources={k: digest(v) for k, v in sources.items()},
                 modules={k: digest(v) for k, v in files.items() if k.endswith(".lua")
                          and k.startswith("kong/plugins/boxer/")})
     (root / "build.json").write_text(json.dumps(info, indent=2) + "\n")
