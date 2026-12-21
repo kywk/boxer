@@ -1,0 +1,6 @@
+Boxer jq worker — internal evaluation only. Redistribution review pending.
+jq and bundled components: see jq-COPYING.
+Oniguruma (BSD-2-Clause): https://github.com/kkos/oniguruma/blob/v6.9.10/COPYING
+musl (MIT and individual notices): https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT?h=v1.2.5
+libseccomp (LGPL-2.1): https://github.com/seccomp/libseccomp/blob/v2.6.2/LICENSE
+Before distribution provide full notices, corresponding sources and relink materials.
