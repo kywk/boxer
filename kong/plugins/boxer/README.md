@@ -3,11 +3,23 @@
 將整個 boxer 目錄唯讀掛載到 /opt/kong/plugins/boxer，設定
 `KONG_LUA_PACKAGE_PATH='/opt/?.lua;;'`、`KONG_PLUGINS=bundled,boxer`。
 保留 worker.lua 與 jq_single.lua 同層。無須安裝 boxer-jq。
-Linux Kong Gateway 3.10.0.0 需 ngx.pipe、/usr/bin/prlimit、
+
+未設定 `BOXER_JQ_WORKER` 時才使用舊模式。僅限相容矩陣核准的
+Linux Kong Gateway 3.10.0.0 映像，需 ngx.pipe、/usr/bin/prlimit、
 /usr/local/bin/luajit、libseccomp.so.2 與符合 worker.lua ABI 的
 /usr/local/kong/lib/libjq.so.1。部署前核對映像與 ABI。
 
-維運端設定 `KONG_NGINX_MAIN_ENV=BOXER_AGGREGATE_SERVICES`，將
+協定 1 使用靜態連結的 Linux worker。將驗過摘要的版本目錄唯讀掛載，
+以 Gateway 身分執行套件預檢。執行檔與上層目錄不可寫入，不接受符號連結。
+例如設定以下環境變數，並在既有 Nginx 主程序環境清單保留其他項目。
+
+```sh
+export BOXER_JQ_WORKER=/opt/boxer/workers/0.1.0-dev/boxer-jq-worker
+export KONG_NGINX_MAIN_ENV='BOXER_AGGREGATE_SERVICES; env BOXER_JQ_WORKER'
+```
+
+設定空值或啟動失敗均拒絕執行。切換前確認 Nginx 實際保留兩個變數，
+否則外掛無法區分遺漏與未設定。舊模式設定 `KONG_NGINX_MAIN_ENV=BOXER_AGGREGATE_SERVICES`，將
 `BOXER_AGGREGATE_SERVICES` 設為邏輯服務名到完整 origin 的 JSON 物件。
 每份圖的 services 須與它完全一致。只接受 HTTPS 或 127.0.0.1 HTTP，
 拒絕重複鍵、帳密、路徑與查詢參數。維運端仍須限制 DNS、網路出口及 Admin API。

@@ -22,13 +22,21 @@ actual=$(kong version)
 printf 'Gateway: %s\nPlatform: %s %s\n' "$actual" "$(uname -s)" "$(uname -m)"
 [ "$(printf '%s\n' "$actual" | awk 'END {print $NF}')" = "$expected" ] || fail "Expected Kong version $expected"
 
-worker="$plugin_dir/worker.lua"
-[ -r "$worker" ] && [ -s "$worker" ] || fail "Missing $plugin worker.lua"
 [ "$(uname -s)" = Linux ] || fail 'The jq worker requires Linux'
 case "$(uname -m)" in
   aarch64|arm64|x86_64) ;;
   *) fail 'Unsupported Linux architecture' ;;
 esac
+if [ "$plugin" = boxer ] && [ "${BOXER_JQ_WORKER+x}" = x ]; then
+  [ -f "$BOXER_JQ_WORKER" ] && [ -x "$BOXER_JQ_WORKER" ] || fail 'Missing or non-executable BOXER_JQ_WORKER'
+  resty --main-conf 'env BOXER_JQ_WORKER;' -I "$root" "$root/check-kong.lua" \
+    "$root" "$plugin" "$version" "${KONG_LUA_PACKAGE_PATH:-}" protocol1 || fail 'Protocol 1 worker probe failed'
+  printf 'Dependency preflight passed: %s %s (protocol 1)\n' "$plugin" "$version"
+  exit 0
+fi
+
+worker="$plugin_dir/worker.lua"
+[ -r "$worker" ] && [ -s "$worker" ] || fail "Missing $plugin worker.lua"
 [ -x /usr/bin/prlimit ] || fail 'Missing /usr/bin/prlimit'
 /usr/bin/prlimit --version
 [ -x /usr/local/bin/luajit ] || fail 'Missing /usr/local/bin/luajit'

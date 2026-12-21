@@ -42,6 +42,20 @@ if package.loaded["kong.plugins.boxer.budget"] then
 end
 
 require "ngx.pipe"
+if arg[5] == "protocol1" then
+  assert(os.getenv("BOXER_JQ_WORKER"), "worker environment missing")
+  local jq = require "kong.plugins.boxer.jq_single"
+  local function probe(program,body,mode,expected,category)
+    ngx.update_time()
+    local result,err = jq.execute(program,body,mode,ngx.now()+1)
+    assert(result==expected and err==category, "worker probe " .. mode .. ": " .. (err or "unexpected result"))
+  end
+  probe(".trace","","check",true)
+  probe("[","","check",nil,"compile")
+  probe('.trace += ["probe"]','{"trace":[]}',"single",'{"trace":["probe"]}')
+  probe("range(65)","null","array",nil,"limit")
+  return
+end
 do
   local ffi = require "ffi"
   ffi.load("/usr/local/kong/lib/libjq.so.1")

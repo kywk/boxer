@@ -172,7 +172,10 @@ local function schedule(ctx,root)
         elseif selected[n.id] then
           values[n.id]=values[selected[n.id]]
         elseif n.type=="jq" or n.choices then
-          local raw = jq.execute(n.jq,json.encode(inputs(n,values)),n.outputMode or "single",ctx.deadline)
+          local raw,err = jq.execute(n.jq,json.encode(inputs(n,values)),n.outputMode or "single",ctx.deadline)
+          if not raw and kong.log then
+            kong.log.err("boxer_jq_",err," request_id=",ngx.var.kong_request_id or ngx.var.request_id)
+          end
           local value = raw and json.decode(raw)
           if value==nil then return 502,"BOXER_MAPPING" end
           if n.choices then
