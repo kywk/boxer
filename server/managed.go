@@ -47,7 +47,11 @@ func (s *server) managedFlows(w http.ResponseWriter, r request) error {
 }
 
 func (s *server) managedRevisions(w http.ResponseWriter, r request) error {
-	return s.list(w, r, `SELECT revision AS "revisionId",actor,recorded_at AS "recordedAt" FROM managed_revisions WHERE workspace=$1 AND flow=$2 ORDER BY recorded_at DESC`, r.workspace, r.flow)
+	return s.list(w, r, `SELECT v.revision AS "revisionId",v.actor,v.recorded_at AS "recordedAt",
+ j.id AS "deploymentId",j.status,j.target AS "targetId",p.evidence->>'artifactHash' AS "artifactHash",
+ p.evidence->'input'->>'revisionId' AS "sourceRevision",p.evidence->'input'->>'draftVersion' AS "draftVersion"
+ FROM managed_revisions v LEFT JOIN managed_jobs j USING(workspace,flow,revision)
+ LEFT JOIN managed_previews p ON p.id=j.preview WHERE v.workspace=$1 AND v.flow=$2 ORDER BY v.recorded_at DESC`, r.workspace, r.flow)
 }
 
 type registration struct {
@@ -56,7 +60,8 @@ type registration struct {
 	source, suite, role            string
 	root, topology, runtime, proof string
 	baseline, restriction          string
-	approved                       []string
+	approved, nodes                []string
+	remote, frozen, before         string
 	base                           *composition.Document[composition.Flow]
 	env                            *composition.Document[composition.Environment]
 	dependencies                   string
@@ -73,17 +78,17 @@ func digest(v any) string {
 
 func (s *server) loadRegistration(tx *sql.Tx, r request, target, id string) (registration, error) {
 	var b registration
-	var approved []byte
+	var approved, nodes []byte
 	var active bool
 	var bindingHash string
 	err := tx.QueryRow(`SELECT b.flow,b.target,b.instance,b.route,b.current_revision,b.environment_version,b.policy_version,
  v.source_yaml,b.suite_yaml,b.approved_artifacts,m.role,t.admin_root,t.topology,t.runtime_version,t.write_proof,
- t.proof_until>clock_timestamp(),jsonb_build_array(b,t)::text
+ isfinite(t.proof_until) AND t.proof_until>clock_timestamp(),t.expected_nodes,jsonb_build_array(b,t)::text
  FROM managed_bindings b JOIN managed_targets t USING(workspace,target)
  JOIN managed_revisions v ON (v.workspace,v.flow,v.revision)=(b.workspace,b.flow,b.current_revision)
  JOIN memberships m ON m.workspace=b.workspace AND m.actor=$2
  WHERE b.workspace=$1 AND ($3='' OR b.target=$3) AND ($4='' OR b.instance::text=$4) AND ($5='' OR b.flow=$5)
- FOR SHARE OF b,t,m,v`, r.workspace, r.actor, target, id, r.flow).Scan(&b.flow, &b.target, &b.instance, &b.route, &b.current, &b.environment, &b.policy, &b.source, &b.suite, &approved, &b.role, &b.root, &b.topology, &b.runtime, &b.proof, &active, &bindingHash)
+ FOR SHARE OF b,t,m,v`, r.workspace, r.actor, target, id, r.flow).Scan(&b.flow, &b.target, &b.instance, &b.route, &b.current, &b.environment, &b.policy, &b.source, &b.suite, &approved, &b.role, &b.root, &b.topology, &b.runtime, &b.proof, &active, &nodes, &bindingHash)
 	if err != nil {
 		return b, err
 	}
@@ -105,7 +110,7 @@ func (s *server) loadRegistration(tx *sql.Tx, r request, target, id string) (reg
 		b.restriction = "UNSUPPORTED_SCOPE"
 	case b.topology != "traditional" || b.runtime == "":
 		b.restriction = "TARGET_UNSUPPORTED"
-	case !active || (b.proof != "atomic" && b.proof != "fenced"):
+	case !active || b.proof != "atomic" || json.Unmarshal(nodes, &b.nodes) != nil || !validInventory(b.nodes):
 		b.restriction = "NO_WRITE_PROOF"
 	case b.policy == "" || b.environment == "" || unsafeYAML(b.source, ""):
 		b.restriction = "UNVERIFIED_SOURCE"
@@ -129,7 +134,10 @@ func (s *server) loadRegistration(tx *sql.Tx, r request, target, id string) (reg
 		return b, err
 	}
 	before, err := compiledConfig(b.base, b.env)
+	b.remote = digest([]any{plugin, route})
+	b.frozen = frozenBinding(plugin, route)
 	normalizeOptional(b.config)
+	b.before = digest(b.config)
 	if err != nil || !reflect.DeepEqual(before, b.config) {
 		b.restriction = "REMOTE_DRIFT"
 	}
@@ -177,7 +185,11 @@ func (s *server) managedInstance(w http.ResponseWriter, r request) error {
 		reasons = append(reasons, "ROLE")
 	} else {
 		caps = append(caps, "draft", "validate")
-		if rank[b.role] >= 3 {
+		if blocked, err := managedBlocked(tx, r.workspace, b.flow); err != nil {
+			return err
+		} else if blocked {
+			reasons = append(reasons, "DEPLOYMENT_PENDING")
+		} else if rank[b.role] >= 3 {
 			caps = append(caps, "publish")
 		}
 	}

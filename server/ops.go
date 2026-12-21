@@ -156,14 +156,18 @@ func (s *server) auditEvents(w http.ResponseWriter, r request) error {
 			}
 		}
 	}
+	extra := ""
 	events := `deployment_events e JOIN deployments d ON (e.workspace,e.deployment)=(d.workspace,d.id)`
 	if strings.HasPrefix(r.Pattern, "GET "+compositionRoot+"/") {
-		events = `(SELECT event_id, recorded_at, actor, workspace, id AS deployment, flow, revision,
+		extra = `,e.reason,e.target AS "targetId",e.instance AS "instanceId",e.route AS "routeId",e.before_hash AS "previousHash",e.after_hash AS "expectedHash",e.actual AS "actualHash"`
+		events = `(SELECT event_id, recorded_at, actor, workspace, id AS deployment, flow::text, to_jsonb(revision) AS revision,
  CASE WHEN target='kong' THEN CASE WHEN source IS NULL THEN 'PUBLISH' ELSE 'ROLLBACK' END WHEN source IS NULL THEN 'EXPORT' ELSE 'ROLLBACK_EXPORT' END AS operation,
- status,observations FROM composition_exports) e`
+ status,observations,NULL::text AS reason,target,NULL::uuid AS instance,NULL::uuid AS route,NULL::text AS before_hash,hash AS after_hash,NULL::text AS actual FROM composition_exports
+ UNION ALL SELECT a.event_id,a.recorded_at,a.actor,j.workspace,j.id,j.flow,to_jsonb(j.revision),a.operation,a.status,a.observations,a.reason,j.target,j.instance,j.route,
+ p.evidence->>'previousHash',p.evidence->>'artifactHash',a.actual FROM managed_events a JOIN managed_jobs j ON j.id=a.deployment JOIN managed_previews p ON p.id=j.preview) e`
 	}
 	return s.list(w, r, `SELECT e.event_id AS cursor,e.recorded_at AS "recordedAt",e.actor,flow AS "flowId",
- e.deployment AS "deploymentId",revision,operation,e.status,e.observations AS nodes
+ e.deployment AS "deploymentId",revision,operation,e.status,e.observations AS nodes`+extra+`
  FROM `+events+`
  WHERE e.workspace=$1 AND ($2='' OR flow::text=$2) AND ($3='' OR e.actor=$3)
  AND ($4='' OR e.recorded_at>=nullif($4,'')::timestamptz) AND ($5='' OR e.recorded_at<nullif($5,'')::timestamptz)

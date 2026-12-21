@@ -1,0 +1,61 @@
+export type Workspace = { id: string; name: string; role: string }
+export type Binding = { targetId: string; instanceId: string; routeId: string; flowId: string }
+export type Snapshot = Binding & {
+  mode: string; capabilities: string[]; restrictions: string[]
+  baseline: string; baseRevision: string; environmentVersion: string; sourceYaml?: string
+}
+export type Draft = { sourceYaml: string; baseRevision: string; draftVersion: string; diagnostics: unknown[] }
+export type Revision = { revisionId: string; actor: string; recordedAt: string }
+export type Preview = {
+  publishable: boolean; previewId?: string; expiresAt?: string; artifactHash?: string
+  diff: { nodeId: string; field: string; before: unknown; after: unknown }[]
+  issues: unknown[]; tests?: unknown
+}
+export type Job = { deploymentId: string; status: string; flowId?: string; targetId?: string; instanceId?: string }
+
+const messages: Record<number, string> = {
+  401: '請重新登入', 403: '權限不足或工作階段已失效', 404: '找不到資源或服務尚未開放',
+  409: '預覽或作業衝突', 412: '草稿或基準已變更，請先匯出再重新載入比對',
+  422: '內容不符合契約', 428: '缺少版本條件', 503: '管理服務暫時無法使用',
+}
+export class ApiError extends Error {
+  constructor(readonly status: number, detail = '') {
+    super([status, messages[status] ?? '管理請求失敗', detail].join(' '))
+  }
+}
+
+export function segment(id: string) {
+  if (!id || id === '.' || id === '..') throw new Error('識別碼無效')
+  return encodeURIComponent(id)
+}
+
+export function management() {
+  let csrf = ''
+  async function request<T>(path: string, body?: object, headers: Record<string, string> = {}) {
+    if (body && !csrf) throw new Error('缺少 CSRF 權杖，請重新登入')
+    const draft = /^\/[^/]+\/flows\/[^/]+\/draft$/.test(path)
+    const response = await fetch('/api/v2/workspaces' + path, {
+      mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+      signal: AbortSignal.timeout(30000),
+      method: !body ? 'GET' : draft ? 'PUT' : 'POST',
+      headers: body ? { ...headers, 'Content-Type': 'application/json', 'X-CSRF-Token': csrf } : {},
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => null)
+      throw new ApiError(response.status, [error?.code, error?.traceId, JSON.stringify(error?.issues)].join(' '))
+    }
+    csrf = response.headers.get('X-CSRF-Token') || csrf
+    const data: T = await response.json()
+    if (draft || /^\/[^/]+\/targets\/[^/]+\/instances\/[^/]+$/.test(path)) {
+      const version = draft ? (data as Draft).draftVersion : (data as Snapshot).baseline
+      if (!version || response.headers.get('ETag') !== '"' + version + '"') throw new Error('無法核對強 ETag')
+    }
+    // Acceptance alone never proves the runtime has switched versions.
+    if (response.status === 202 && (data as Job).status === 'ACTIVE') {
+      return { ...data, status: 'QUEUED' }
+    }
+    return data
+  }
+  return { request }
+}

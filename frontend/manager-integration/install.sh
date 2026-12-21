@@ -16,12 +16,26 @@ esac
   ! grep -q 'boxer-manager-' "$gui/index.html" || fail 'Manager build mismatch or already installed'
 [ -f "$editor/index.html" ] || fail 'Missing Editor index.html'
 [ -z "$(find "$editor" -type l -print)" ] || fail 'Editor symlinks unsupported'
+host=host.js
+if [ "$#" -gt 3 ]; then
+  [ "$#" -eq 7 ] && [ "$4" = --managed ] || fail 'Expected EDITOR_DIST --managed GUI_WORKSPACE WORKSPACE_ID TARGET_ID'
+  for id in "$5" "$6" "$7"; do
+    case "$id" in ''|*[!a-zA-Z0-9_-]*) fail 'Invalid managed mapping' ;; esac
+  done
+  [ "$mode" != oss ] || [ "$5" = default ] || fail 'OSS requires default workspace'
+  grep -q '</body>' "$editor/index.html" || fail 'Missing Editor body'
+  host=managed.js
+  mode="$mode,$5,$6,$7"
+fi
 mkdir "$out"
 cp -R "$gui/." "$out/"
 # Unique path avoids the Manager 90-day JS cache.
 folder=boxer-manager-$(date +%s)-$$
 mkdir "$out/$folder"
-cp "$here/host.js" "$here/protocol.js" "$here/graph.js" "$out/$folder/"
+cp "$here/$host" "$here/protocol.js" "$here/graph.js" "$out/$folder/"
 cp -R "$editor" "$out/$folder/editor"
-sed "s|</body>|<script type=\"module\" src=\"/__km_base__/$folder/host.js?$mode\"></script></body>|" "$gui/index.html" > "$out/index.html"
+if [ "$host" = managed.js ]; then
+  sed "s|</body>|<script type=\"module\" src=\"../managed.js?$mode\"></script></body>|" "$editor/index.html" > "$out/$folder/editor/index.html"
+fi
+sed "s|</body>|<script type=\"module\" src=\"/__km_base__/$folder/$host?$mode\"></script></body>|" "$gui/index.html" > "$out/index.html"
 echo "$folder"

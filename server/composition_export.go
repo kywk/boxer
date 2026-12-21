@@ -350,6 +350,9 @@ func (s *server) compositionJob(w http.ResponseWriter, r request) error {
  CASE WHEN target='kong' THEN CASE WHEN source IS NULL THEN 'PUBLISH' ELSE 'ROLLBACK' END WHEN source IS NULL THEN 'EXPORT' ELSE 'ROLLBACK_EXPORT' END AS operation,
  CASE WHEN target='kong-export' AND EXISTS (SELECT FROM memberships WHERE workspace=$1 AND actor=$3 AND role IN ('Publisher','Admin'))
  THEN artifact END AS artifact FROM composition_exports WHERE workspace=$1 AND id=$2) j`, r.workspace, r.PathValue("deploymentId"), r.actor).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) && r.actor != "local:demo" {
+		return s.managedJob(w, r)
+	}
 	if err != nil {
 		return err
 	}

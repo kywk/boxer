@@ -98,6 +98,7 @@ func main() {
 		log.Fatal("cannot bind BOXER_ADDR")
 	}
 	go s.work(ctx)
+	go s.managedLoop(ctx)
 	srv := http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	log.Fatal(srv.Serve(listener))
 }

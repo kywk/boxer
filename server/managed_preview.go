@@ -102,6 +102,12 @@ func (s *server) managedValidate(w http.ResponseWriter, r request) error {
 	if evidence == nil {
 		return reply(w, 200, out)
 	}
+	if blocked, err := managedBlocked(tx, r.workspace, r.flow); err != nil {
+		return err
+	} else if blocked {
+		out["issues"] = []object{{"code": "DEPLOYMENT_PENDING", "target": v.Target}}
+		return reply(w, 200, out)
+	}
 	id := rand.Text()
 	var expires time.Time
 	err = tx.QueryRow(`INSERT INTO managed_previews(id,workspace,flow,target,actor,evidence,candidate,expires_at)
@@ -179,7 +185,7 @@ func (s *server) buildPreview(tx *sql.Tx, r request, v validationInput, role str
 		testResult = "passed"
 	}
 	evidence, err := json.Marshal(object{
-		"input": v, "instanceId": b.instance, "routeId": b.route, "baseRevision": b.current,
+		"remoteHash": b.remote, "bindingHash": b.frozen, "previousHash": b.before, "input": v, "instanceId": b.instance, "routeId": b.route, "baseRevision": b.current,
 		"sourceHash": contracts.PlanHash(raw), "policyVersion": b.policy, "dependencies": dependencies,
 		"compiler": managedCompiler, "runtime": b.runtime, "suiteHash": contracts.PlanHash(b.suite),
 		"tests": testResult, "artifactHash": hash, "diff": diff,
