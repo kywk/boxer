@@ -38,6 +38,8 @@ kong/distribution/build-multiarch.sh \
 
 可將 `KONG_IMAGE` 設為相容企業基底的本機參照。選擇未安裝 Boxer 的乾淨基底，沿用輸出 context 的 Dockerfile。透過 `BOXER_PLUGINS` 提供包含 bundled、boxer 與企業外掛的清單，並透過 `BOXER_EXTRA_LUA_PATH` 保留既有搜尋路徑（預設為 `;`）。在 Nginx 主程序設定中保留 `BOXER_JQ_WORKER`、`BOXER_AGGREGATE_SERVICES` 與企業所需的其他環境變數。
 
+組裝時從 `charts/boxer/files` 複製共用啟動腳本與 JSON 檢查程式，並要求外掛套件包含 `check-config.lua`。使用預設入口及 `KONG_DATABASE=off` 啟動 DB-less 時，請指定不可變、唯讀的完整站台 JSON 絕對路徑（副檔名 `.json`）。請先轉換 YAML，停用 `KONG_DECLARATIVE_CONFIG_STRING`。圖形設定須提供與部署相符的 `BOXER_AGGREGATE_SERVICES`。入口以 Gateway 身分檢查含 Boxer 的站台，jq 編譯失敗即退出。無 Boxer 的設定仍交由 Kong 驗證。覆寫入口或透過 Admin API 動態更新不經此檢查。
+
 映像內由 root 持有版本目錄，Kong 使用者執行 `/opt/boxer/workers/<version>/boxer-jq-worker`。預設 Admin API 只監聽容器內的 loopback，Manager 關閉。以下以空白 DB-less 設定啟動，Kong prefix 與暫存目錄請事先建立，並讓 Kong 執行身分具備寫入權限。
 
 ```sh
@@ -45,9 +47,9 @@ image=$(cat /path/to/new-output/image-id)
 docker run --rm --pull=never --network none \
   --mount type=bind,src=/absolute/path/to/docker/kong-prefix,dst=/kong-prefix \
   --mount type=bind,src=/absolute/path/to/docker/tmp,dst=/tmp \
-  --mount type=bind,src=/absolute/path/to/docker/kong.yml,dst=/kong.yml,readonly \
+  --mount type=bind,src=/absolute/path/to/docker/kong.json,dst=/kong.json,readonly \
   -e KONG_PREFIX=/kong-prefix -e KONG_DATABASE=off \
-  -e KONG_DECLARATIVE_CONFIG=/kong.yml "$image"
+  -e KONG_DECLARATIVE_CONFIG=/kong.json "$image"
 ```
 
-`kong.yml` 最小內容為 `_format_version: "3.0"` 與 `services: []`。在容器內以 Gateway 使用者執行版本目錄的 `check-kong.sh`（F2 整合後版本），再從 loopback Admin API 讀取 `/schemas/plugins/boxer`，依 [V06](../../docs/composition/distribution/validation.md) 驗證實際流量、離線重啟與依前版摘要回切。
+`kong.json` 可用 `{"_format_version":"3.0","services":[]}`。在容器內以 Gateway 使用者執行版本目錄的 `check-kong.sh`（F2 整合後版本），再從 loopback Admin API 讀取 `/schemas/plugins/boxer`，依 [V06](../../docs/composition/distribution/validation.md) 驗證實際流量、離線重啟與依前版摘要回切。

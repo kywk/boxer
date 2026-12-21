@@ -14,21 +14,21 @@
       "request": {"method": "GET", "path": "/faults/upstream"},
       "mocks": {"probe": [{"status": 503, "body": {"secret": "BOXER_DIST_QA_SYNTHETIC_SECRET"}}]},
       "expect": {"calls": {"probe": {"count": 1, "method": "GET", "path": "/faults/upstream"}}},
-      "error": {"simulation": "HTTP_STATUS", "kong": {"status": 502, "code": "BOXER_UPSTREAM"}, "go": {"status": 502, "body": "flow failed\n"}}
+      "error": {"simulation": "HTTP_STATUS", "http": {"status": 502, "code": "BOXER_UPSTREAM"}}
     },
     {
       "flow": "fault", "name": "timeout",
       "request": {"method": "GET", "path": "/faults/timeout"},
       "mocks": {"probe": [{"status": 200, "delayMs": 1200, "body": {"secret": "BOXER_DIST_QA_SYNTHETIC_SECRET"}}]},
       "expect": {"calls": {"probe": {"count": 1, "method": "GET", "path": "/faults/timeout"}}},
-      "error": {"simulation": "context deadline exceeded", "kong": {"status": 504, "code": "BOXER_TIMEOUT"}, "go": {"status": 504, "body": "flow failed\n"}}
+      "error": {"simulation": "context deadline exceeded", "http": {"status": 504, "code": "BOXER_TIMEOUT"}}
     },
     {
       "flow": "budget", "name": "call-limit",
       "request": {"method": "GET", "path": "/budget"},
       "mocks": {"probe": [{"status": 503, "body": {"secret": "BOXER_DIST_QA_SYNTHETIC_SECRET"}}]},
       "expect": {"calls": {"probe": {"count": 1, "method": "GET", "path": "/budget"}}},
-      "error": {"simulation": "CALL_LIMIT", "kong": {"status": 500, "code": "BOXER_LIMIT_EXCEEDED"}, "go": {"status": 502, "body": "flow failed\n"}}
+      "error": {"simulation": "CALL_LIMIT", "http": {"status": 500, "code": "BOXER_LIMIT_EXCEEDED"}}
     },
     {
       "flow": "overview", "name": "active-only",

@@ -17,6 +17,6 @@ metadata:
     {{- include "boxer.selectorLabels" . | nindent 4 }}
 immutable: true
 data:
-  kong.yaml: |
+  kong.json: |
     {{- .Values.config.inline | nindent 4 }}
 {{- end }}

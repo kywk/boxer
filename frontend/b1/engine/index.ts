@@ -20,7 +20,7 @@ function execute(request: object): Promise<unknown> {
     worker.onerror = event => fail(new Error(event.message || 'Worker failed'))
     worker.onmessageerror = () => fail(new Error('Invalid worker message'))
     worker.onmessage = ({ data }) => {
-      if (data.error) return fail(new Error(data.error))
+      if (data.error) return fail(Object.assign(new Error(data.error), { calls: data.calls }))
       dispose()
       resolve(data.value)
     }

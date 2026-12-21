@@ -25,4 +25,4 @@ export KONG_PLUGINS
 # Check the packaged handler, actual Kong version, Lua module sources and the
 # protocol-1 worker as the Gateway user before Kong can listen on any port.
 sh "$plugin_root/check-kong.sh" "$plugin_root"
-exec /docker-entrypoint.sh kong docker-start
+exec sh /boxer-chart/entrypoint.sh kong docker-start

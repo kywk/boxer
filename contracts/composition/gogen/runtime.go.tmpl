@@ -23,6 +23,29 @@ func WithCacheIdentity(ctx context.Context, subject string) context.Context {
 	return composition.WithCacheIdentity(ctx, subject)
 }
 
+func writeFlowError(w http.ResponseWriter, err error) {
+	var failure *composition.Failure
+	errors.As(err, &failure)
+	var status int
+	var code string
+	switch {
+	case failure != nil && failure.Code == "CALL_LIMIT":
+		status, code = http.StatusInternalServerError, "BOXER_LIMIT_EXCEEDED"
+	case errors.Is(err, context.DeadlineExceeded) || failure != nil && failure.Code == "TIMEOUT":
+		status, code = http.StatusGatewayTimeout, "BOXER_TIMEOUT"
+	case failure != nil && failure.Category == "http":
+		status, code = http.StatusBadGateway, "BOXER_UPSTREAM"
+	default:
+		http.Error(w, "flow failed", http.StatusBadGateway)
+		return
+	}
+	var id [16]byte
+	rand.Read(id[:])
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]string{"code": code, "requestId": hex.EncodeToString(id[:])})
+}
+
 func registerFlow(mux *http.ServeMux, cfg Config, spec composition.Flow, services map[string]string, env composition.Environment, flowName, envName string) error {
 	if err := configure(cfg, services); err != nil {
 		return err
@@ -150,20 +173,7 @@ func registerFlow(mux *http.ServeMux, cfg Config, spec composition.Flow, service
 		}
 		reply, err := executor.Execute(ctx, req)
 		if err != nil {
-			status := 502
-			var failure *composition.Failure
-			if errors.As(err, &failure) && failure.Code == "CALL_LIMIT" {
-				var id [16]byte
-				rand.Read(id[:])
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				json.NewEncoder(w).Encode(map[string]string{"code": "BOXER_LIMIT_EXCEEDED", "requestId": hex.EncodeToString(id[:])})
-				return
-			}
-			if errors.Is(err, context.DeadlineExceeded) || failure != nil && failure.Code == "TIMEOUT" {
-				status = 504
-			}
-			http.Error(w, "flow failed", status)
+			writeFlowError(w, err)
 			return
 		}
 		data, err := json.Marshal(reply.Body)

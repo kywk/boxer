@@ -13,7 +13,7 @@
 
 ### 映像與套件契約
 
-- 預建及套件來源映像以 `KONG_LUA_PACKAGE_PATH` 的第一個 `/?.lua` 項目提供 Boxer 套件根目錄，並保留尾端的 `;;`。套件須包含 `COMPONENT`、`VERSION`、`KONG_VERSION`、`SHA256SUMS`、Lua 模組及支援協定 1 的 `check-kong.sh`。
+- 預建及套件來源映像以 `KONG_LUA_PACKAGE_PATH` 的第一個 `/?.lua` 項目提供 Boxer 套件根目錄，並保留尾端的 `;;`。套件須包含 `COMPONENT`、`VERSION`、`KONG_VERSION`、`SHA256SUMS`、Lua 模組及支援協定 1 的 `check-kong.sh` 與 `kong/plugins/boxer/check-config.lua`。
 - `BOXER_JQ_WORKER` 指向 `/opt/boxer/workers/<workerVersion>/boxer-jq-worker`。同目錄保留 F2 套件完整內容及 `SHA256SUMS`。例如 `0.1.0-dev` 使用 `/opt/boxer/workers/0.1.0-dev/boxer-jq-worker`。
 - 預建模式直接讀取上述兩個映像環境變數。init 模式從來源映像複製已解包的套件，重新比對完整檔案清單及 SHA-256，分別放在 `emptyDir` 的 `plugins/<pluginVersion>` 及 `workers/<workerVersion>`。Gateway 在 `/opt/boxer` 下以各版本的子目錄唯讀掛載，目錄結構與 `kong/distribution` 一致。掛載必須允許 worker 執行，缺件、摘要不符或版本不合時停止初始化。
 - Gateway 使用固定非 root 身分及唯讀容器根檔案系統，Kong prefix 與暫存另有可寫空間。`kong.uid`、`kong.gid` 須符合所選映像。基底需提供 `/docker-entrypoint.sh kong docker-start`、Shell、`sha256sum` 與套件預檢所需的 Kong/OpenResty 工具，以及可執行隔離 worker 的 Linux 環境。
@@ -28,7 +28,9 @@ Chart 僅啟用 `bundled,boxer` 及映像或 `kong.additionalPlugins` 已指定�
 | `db-less` | 站台部署管線提供 `config.inline` 的完整宣告式設定，或 `config.existingConfigMap`、`config.existingSecret` 之一，使用 `config.key` 選定檔案 |
 | `external` | 唯一授權管理端提供 Traditional 的外部 PostgreSQL，或 Hybrid 的外部控制平面 |
 
-DB-less 設為 `KONG_DATABASE=off`，掛載完整站台設定至 `/boxer-site/kong.yaml`。內嵌設定使用包含內容摘要的 immutable ConfigMap，設定變更會更新 Pod。外部 ConfigMap/Secret 亦應採不可變、版本化名稱。預設只提供空站台的格式宣告，實際接流量前須提供已驗證且可就緒的完整站台設定。機密使用既有 Secret 與核准的發布方式。
+兩種安裝模式在套件預檢後使用與離線映像相同的啟動腳本。DB-less 先檢查 JSON 與重複鍵，含 Boxer 時以 Gateway 身分執行套件的 `check-config.lua`，使用相同的 `BOXER_AGGREGATE_SERVICES` 與 worker 編譯 jq。失敗即退出。無 Boxer 時略過外掛檢查，仍由 Kong 載入同一份唯讀檔案並驗證站台。外部資料庫與 Hybrid DP 不執行此檔案檢查。
+
+DB-less 設為 `KONG_DATABASE=off`，掛載完整站台 JSON 至 `/boxer-site/kong.json`。外部來源的 `config.key` 預設仍為 `kong.yaml`，其內容也須為 JSON。既有 YAML 請先在發布端轉換。內嵌設定使用包含內容摘要的 immutable ConfigMap，設定變更會更新 Pod。外部 ConfigMap/Secret 亦應採不可變、版本化名稱。預設提供無 Boxer 的空站台，實際接流量前須提供已驗證且可就緒的完整站台設定。機密使用既有 Secret 與核准的發布方式。
 
 外部模式以 [external.yaml](examples/external.yaml) 示範 Traditional 連線參數與既有 Secret。使用 `config.externalRole=data_plane` 可接既有 Hybrid 控制平面，此時 `KONG_DATABASE=off`。另由平台在 `kong.env` 提供 `KONG_CLUSTER_CONTROL_PLANE`、遙測端點及叢集憑證設定，透過 `kong.extraVolumes`、`kong.extraVolumeMounts` 唯讀掛載 TLS 憑證。Chart 只部署 Gateway，資料庫遷移、控制平面、管理端權限與發布紀錄由既有平台負責。
 
