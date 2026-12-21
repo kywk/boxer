@@ -33,15 +33,20 @@ export function endpoint(k, location, context, oss = false) {
   return api
 }
 
-export async function read(api, context, signal, authorized = false) {
+export async function readBinding(api, context, signal) {
   const res = await fetch(api, { credentials: 'include', redirect: 'error', cache: 'no-store', signal })
   if (res.status === 401 || res.status === 403) throw Error('未登入或沒有讀取此實例的權限')
   if (res.status !== 200) throw Error('讀取實例失敗' + ' (' + res.status + ')')
   const p = await res.json()
-  const { plan, plan_hash } = p.config || {}
   if (p.name !== 'boxer' || p.id !== context.instanceId || !uuid.test(p.route?.id) ||
       (context.routeId && p.route.id !== context.routeId) || p.service || p.consumer || p.consumer_group ||
       !Number.isSafeInteger(p.updated_at)) throw Error('實例、綁定或設定格式不符')
+  return { res, p }
+}
+
+export async function read(api, context, signal, authorized = false) {
+  const { res, p } = await readBinding(api, context, signal)
+  const { plan, plan_hash } = p.config || {}
   if (['aggregate','proxy'].includes(p.config?.mode)) {
     const routeURL = new URL(api)
     routeURL.pathname = routeURL.pathname.replace(/plugins\/[^/]+$/, 'routes/' + p.route.id)

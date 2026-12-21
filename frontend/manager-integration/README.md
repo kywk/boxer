@@ -1,4 +1,18 @@
-# B4 U1　Manager 與共用 Editor
+# F5-01　選配 Manager 受管全頁入口
+
+先停用同目標的實驗寫入入口。準備原始 GUI、含 ManagedEditor 的 F4 Editor 靜態建置，以及同源的登入服務和 `/api/v2/workspaces`。請在本目錄執行，輸出目錄必須尚未存在。
+
+```sh
+sh install.sh "${GUI:?}" "${NEW_GUI:?}" "${EDITOR_DIST:?}" --managed default w1 t1
+```
+
+最後三項依序為 Manager workspace（OSS 固定為 `default`）、受管 workspaceId、targetId，請替換成同一環境的核准對應。每份 GUI 限一組，識別碼限英數、底線和連字號。沿用 install.sh 的 OSS 3.9.1、Enterprise 3.10.0.0 build.sha1 與入口配對檢查，未知版本拒絕產生新 GUI。停用時換回原始 GUI，保留獨立 Editor。
+
+部署新 GUI 後，從 Plugins 或 Route 進入 Boxer 詳情或編輯頁，按「全頁開啟 Boxer 受管編輯器」。Manager 透過既有 K_CONFIG 讀取已儲存的 Route 綁定，忽略未送出的表單。Editor 以 `?mode=managed&workspaceId=…&targetId=…&instanceId=…&routeId=…` 重新驗證身分、實例與能力。受管入口不接收 iframe 訊息，v2 拒絕時不回退到 demo PATCH。確認作業已達 ACTIVE 後，按「返回 Manager 原實例」重新載入原頁。需允許 sessionStorage，僅保留原頁路徑和 routeId。
+
+以 Node 22 執行 `node managed-check.mjs` 驗證延遲回應、唯讀入口與返回隔離。各 GUI build 仍須依 [V10](../../docs/composition/distribution/validation.md) 實機驗收。
+
+## B4 U1　舊版實驗宿主（未指定 --managed）
 
 本機 Kong OSS 3.9.1 請依[驗收環境說明](../../lab/oss/README.md)安裝。此版本使用無 workspace 前綴的 API 和 /edit 頁面。只有支援條件寫入、通過驗證且額外宣告 `Boxer-Flow: v1` 的 aggregate 實例可以編輯分支、合併及對應。其餘宿主沿用下方的欄位限制。
 
