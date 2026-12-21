@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "release": "REPLACE_WITH_UNIQUE_CANDIDATE_ID",
+  "sourceCommit": "REPLACE_WITH_FULL_GIT_SHA",
+  "signerId": "REPLACE_WITH_CONFIGURED_SIGNER",
+  "artifacts": [
+    {
+      "id": "boxer-tar",
+      "component": "boxer",
+      "version": "REPLACE_WITH_PLUGIN_VERSION",
+      "format": "tar.gz",
+      "platform": "any",
+      "filename": "artifacts/boxer-VERSION.tar.gz",
+      "dependencies": [],
+      "reviewResult": "NOT_RUN",
+      "evidence": {
+        "sbom": {"filename": "evidence/boxer/sbom.spdx.json"},
+        "provenance": {"filename": "evidence/boxer/provenance.json"},
+        "licenses": {"filename": "evidence/boxer/licenses.txt"},
+        "buildTools": {"filename": "evidence/boxer/build-tools.txt"},
+        "secretScan": {"filename": "evidence/boxer/secret-scan.json"},
+        "vulnerabilityScan": {"filename": "evidence/boxer/vulnerability-scan.json"},
+        "testReport": {"filename": "evidence/boxer/test-report.json"},
+        "documentation": {"filename": "evidence/install-recovery.md"},
+        "distributionReview": {"filename": "evidence/boxer/distribution-review.json"}
+      }
+    },
+    {
+      "id": "worker-linux-arm64",
+      "component": "boxer-jq-worker",
+      "version": "REPLACE_WITH_WORKER_VERSION",
+      "format": "tar.gz",
+      "platform": "linux/arm64",
+      "filename": "artifacts/boxer-jq-worker-VERSION-linux-arm64.tar.gz",
+      "dependencies": [],
+      "reviewResult": "NOT_RUN",
+      "evidence": {
+        "sbom": {"filename": "evidence/worker-linux-arm64/sbom.spdx.json"},
+        "provenance": {"filename": "evidence/worker-linux-arm64/provenance.json"},
+        "licenses": {"filename": "evidence/worker-linux-arm64/licenses.txt"},
+        "buildTools": {"filename": "evidence/worker-linux-arm64/build-tools.txt"},
+        "secretScan": {"filename": "evidence/worker-linux-arm64/secret-scan.json"},
+        "vulnerabilityScan": {"filename": "evidence/worker-linux-arm64/vulnerability-scan.json"},
+        "testReport": {"filename": "evidence/worker-linux-arm64/test-report.json"},
+        "documentation": {"filename": "evidence/install-recovery.md"},
+        "distributionReview": {"filename": "evidence/worker-linux-arm64/distribution-review.json"}
+      }
+    }
+  ],
+  "compatibility": [
+    {
+      "kongVersion": "REPLACE_WITH_TESTED_VERSION",
+      "kongEdition": "oss",
+      "baseImageDigest": "sha256:REPLACE_WITH_BASE_DIGEST",
+      "os": "linux",
+      "arch": "arm64",
+      "libc": "REPLACE_WITH_TESTED_LIBC",
+      "topology": "db-less",
+      "pluginId": "boxer-tar",
+      "workerId": "worker-linux-arm64",
+      "protocol": 1,
+      "capabilities": ["REPLACE_WITH_TESTED_CAPABILITIES"],
+      "result": "NOT_RUN",
+      "artifactIds": ["boxer-tar", "worker-linux-arm64"],
+      "evidence": {"filename": "evidence/f7-linux-arm64.json"}
+    }
+  ]
+}

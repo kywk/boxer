@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { management, segment } from '../b1/editor/management.ts'
 import { mount } from './managed.js'
 
 const script = new URL('https://gui.example/km/bundle/managed.js?enterprise,sales,w1,t1')
@@ -7,19 +8,21 @@ const b = 'b04296b1-b548-4854-8550-30c3317c3f07'
 const route = 'd04296b1-b548-4854-8550-30c3317c3f07'
 const plugins = script.origin + '/km/sales/plugins/boxer/'
 const source = plugins + b + '/update?routeId=' + route
-const storage = new Map()
-let sync, button, opened, back, resolveA, signalA
+let sync, link, focus, resolveA, signalA
 globalThis.window = {
   K_CONFIG: { ADMIN_API_URL: script.origin + '/api' },
-  addEventListener(type) { assert.notEqual(type, 'message') },
+  addEventListener(type, handler) {
+    assert.notEqual(type, 'message')
+    if (type === 'focus') focus = handler
+  },
 }
 window.top = window
 globalThis.setInterval = fn => { sync = fn }
-globalThis.sessionStorage = { getItem:key => storage.get(key), setItem:(key,value) => storage.set(key,value) }
 globalThis.document = {
-  body: { append(el) { button = el } },
-  createElement() { return { style:{}, remove() { button = undefined }, click() { opened = this.href } } },
-  querySelector() { return { prepend(el) { back = el.href } } },
+  body: { append(el) { link = el } },
+  createElement(tag) {
+    return { tag, style:{}, remove() { link = undefined } }
+  },
 }
 const requests = []
 globalThis.fetch = async (url, options) => {
@@ -33,23 +36,38 @@ globalThis.fetch = async (url, options) => {
 }
 globalThis.location = new URL(plugins + a)
 mount(script)
-const late = button.onclick()
 globalThis.location = new URL(source + '&targetId=evil&returnUrl=https://evil.example')
-sync()
+await sync()
 assert(signalA.aborted)
 resolveA()
-await late
-assert.equal(opened, undefined)
-await button.onclick()
-assert.deepEqual(requests, [a,b].map(id => ['/api/sales/plugins/' + id, 'GET']))
-assert.equal(opened, script.origin + '/km/bundle/editor/index.html?mode=managed&workspaceId=w1&targetId=t1&instanceId=' + b + '&routeId=' + route)
-globalThis.location = new URL(opened)
-mount(script)
-assert.equal(back, source)
-back = undefined
-for (const bad of [source.replace(b,a), source.replace(script.origin,'https://evil.example')]) {
-  storage.set(opened, bad)
-  mount(script)
-  assert.equal(back, undefined)
+await new Promise(resolve => setImmediate(resolve))
+assert.equal(link.tag, 'a')
+assert.equal(link.target, '_blank')
+assert.equal(link.rel, 'noopener noreferrer')
+const opened = new URL(link.href)
+assert.equal(opened.pathname, '/km/bundle/editor/index.html')
+assert.equal(opened.origin, script.origin)
+assert.deepEqual(Object.fromEntries(opened.searchParams), {
+  mode:'managed', from:'manager', workspaceId:'w1', targetId:'t1', instanceId:b, routeId:route,
+})
+await focus()
+assert.deepEqual(requests, [a,b,b].map(id => ['/api/sales/plugins/' + id, 'GET']))
+
+const { workspaceId, targetId, instanceId, routeId } = Object.fromEntries(opened.searchParams)
+const root = '/api/v2/workspaces/w1'
+const paths = []
+globalThis.fetch = async (path, options) => {
+  paths.push([options.method, path])
+  const draft = path.endsWith('/draft')
+  return Response.json(draft
+    ? { sourceYaml:'B', draftVersion:'v1', baseRevision:'r1', diagnostics:[] }
+    : { targetId:'t1', instanceId:b, routeId:route, flowId:'flow-b', baseline:'base' },
+    { headers: { ETag: draft ? '"v1"' : '"base"' } })
 }
-console.log('PASS managed switch, GET only, scoped launch and return')
+const api = management()
+const open = id => api.openInstance('/' + segment(workspaceId), targetId, instanceId, id)
+await assert.rejects(open(a), /Route/)
+assert.equal((await open(routeId)).draft.sourceYaml, 'B')
+const instancePath = root + '/targets/t1/instances/' + b
+assert.deepEqual(paths, [['GET',instancePath], ['GET',instancePath], ['GET',root + '/flows/flow-b/draft']])
+console.log('PASS Manager switch, new tab, focus refresh and v2 draft isolation')

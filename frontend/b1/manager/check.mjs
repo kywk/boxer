@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {parse,stringify} from 'yaml'
 import {composition, changes} from './aggregate.ts'
-import {drafts} from './drafts.ts'
 import {read,save} from '../../manager-integration/protocol.js'
 
 const template = parse(readFileSync(new URL('../../../lab/b2/gateway/kong.yaml',import.meta.url),'utf8')).routes[0]
@@ -44,11 +43,6 @@ globalThis.fetch = async (url,opts) => {
 const open = ({api,context}) => read(api,context,undefined,true)
 const A = await open(a), B = await open(b)
 const source = composition(A)
-const original = composition(B)
-const host = {source:original,writable:true,session:{text:original,update:()=>{}}}
-drafts(host).save(original+'# B')
-drafts(host).save(original)
-assert.equal(drafts(host).read(),original)
 assert.throws(()=>composition({...A,config:{...A.config,extra:null}}))
 assert.throws(()=>composition({...A,route:{...A.route,methods:['POST']}}))
 assert.throws(()=>changes(source,source.replace('/overview','/other')))
@@ -149,7 +143,7 @@ assert.equal((await read(a.api,a.context)).writable,false)
 capability = false
 await assert.rejects(save(a.api,await open(a),next),/匯出/)
 assert.equal(patches,4)
-console.log('PASS B3 proxy export, dynamic aggregate, B2 A 200→201 readback, B cancel unchanged, drift, 403/412, export-only')
+console.log('PASS B3 proxy export, dynamic aggregate, B2 A 200→201 readback, B unchanged, drift, 403/412, export-only')
 
 // The extra flow capability permits rewiring, never changing the HTTP calls.
 const flow = parse(readFileSync(new URL('../../../lab/oss/flow.yaml',import.meta.url),'utf8')).routes[0]

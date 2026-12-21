@@ -13,6 +13,7 @@ usage() {
   cat >&2 <<'EOF'
 Usage:
   release.sh package boxer|boxer-jq OUTPUT_DIR
+  release.sh package editor OUTPUT_DIR VERSION
   release.sh package cli OUTPUT_DIR VERSION
   release.sh package manager-ui OUTPUT_DIR VERSION [UI_PROJECT]
   release.sh verify ARCHIVE.tar.gz|ARCHIVE.all.rock|INSTALLED_DIR
@@ -123,7 +124,7 @@ install_bundle() {
   tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$stage"
   verify_tree "$stage/$name"
   installed_component=$(cat "$stage/$name/COMPONENT")
-  case "$installed_component" in boxer|boxer-jq|cli|manager-ui) ;; *) fail 'Unknown bundle component' ;; esac
+  case "$installed_component" in boxer|boxer-jq|cli|manager-ui|editor) ;; *) fail 'Unknown bundle component' ;; esac
   mv "$stage/$name" "$dest"
   printf 'Installed: %s\n' "$dest"
   case "$installed_component" in
@@ -152,7 +153,7 @@ package_plugin() {
   if [ "$component" = boxer ]; then
     cp "$repo/kong/README.md" "$payload/README.md"
   fi
-  cp "$script_dir/check-kong.sh" "$script_dir/check-kong.lua" "$payload/"
+  cp "$repo/scripts/composition/check-kong.sh" "$repo/scripts/composition/check-kong.lua" "$payload/"
   printf '%s\n' "$kong_version" > "$payload/KONG_VERSION"
   cat > "$payload/BUILDINFO.txt" <<EOF
 source=kong/plugins/$component
@@ -211,7 +212,7 @@ package_cli() {
   ) > "$payload/BUILDINFO.txt"
 }
 
-package_manager_ui() {
+package_ui() {
   prepare_go
   # Preserve relative imports and engine/build.sh's path to contracts.
   ui="$stage/frontend/b1"
@@ -226,15 +227,22 @@ package_manager_ui() {
     cd "$ui"
     test -f package.json && test -f package-lock.json || fail 'UI requires package.json and package-lock.json'
     npm ci --offline --no-audit --no-fund --engine-strict
-    GOFLAGS='-mod=readonly -buildvcs=false' sh engine/build.sh
-    rm -f public/engine/.gitignore
-    npm_config_offline=true npm run build -- --base=./
-    [ -s dist/index.html ] || fail 'UI build did not produce dist/index.html'
+    if [ "$component" = editor ]; then
+      GOFLAGS='-mod=readonly -buildvcs=false' npm_config_offline=true npm run build:editor
+      dist=editor/dist
+      grep -q '</body>' "$dist/index.html" || fail 'Missing Editor body for Manager --managed'
+    else
+      GOFLAGS='-mod=readonly -buildvcs=false' sh engine/build.sh
+      rm -f public/engine/.gitignore
+      npm_config_offline=true npm run build -- --base=./
+      dist=dist
+    fi
+    [ -s "$dist/index.html" ] || fail "UI build did not produce $dist/index.html"
     for asset in boxer.wasm worker.js; do
-      [ -s "dist/engine/$asset" ] && cmp -s "public/engine/$asset" "dist/engine/$asset" ||
-        fail "Missing or changed dist/engine/$asset"
+      [ -s "$dist/engine/$asset" ] && cmp -s "public/engine/$asset" "$dist/engine/$asset" ||
+        fail "Missing or changed $dist/engine/$asset"
     done
-    cp -R dist "$payload/web"
+    cp -R "$dist" "$payload/web"
     cp package.json package-lock.json "$payload/build/"
   )
   check_go_locks
@@ -273,13 +281,14 @@ package_bundle() {
       safe_label "$target_arch"
       name="boxer-cli-$version-$target_os-$target_arch"
       ;;
-    manager-ui)
+    manager-ui|editor)
+      if [ "$component" = editor ]; then [ "$#" -eq 1 ] || usage; fi
       [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage
       version=$1
       safe_label "$version"
       project=$(cd "$repo/${2:-frontend/b1}" && pwd -P)
       case "$project" in "$repo/frontend"|"$repo/frontend/"*) ;; *) fail 'UI_PROJECT must be within this checkout frontend directory' ;; esac
-      name="boxer-manager-ui-$version"
+      name="boxer-$component-$version"
       ;;
     *) usage ;;
   esac
@@ -293,15 +302,21 @@ package_bundle() {
   done
   stage=$(mktemp -d "$output/.package-XXXXXX")
   payload="$stage/$name"
+  notices="LICENSE LICENSE.txt LICENSE.md NOTICE NOTICE.txt NOTICE.md COPYING COPYING.txt COPYING.md"
   if [ "$component" = boxer ]; then
     # Freeze plugin inputs, excluding untracked and ignored checkout files.
     commit=$(git -C "$repo" rev-parse HEAD)
-    [ -z "$(git -C "$repo" status --porcelain -- kong/plugins/boxer kong/README.md)" ] ||
-      fail "Commit Boxer source changes before packaging"
+    set -- kong/plugins/boxer kong/README.md scripts/composition/check-kong.sh scripts/composition/check-kong.lua
+    changes=$(git -C "$repo" status --porcelain -- "$@" $notices)
+    [ -z "$changes" ] || fail "Commit Boxer source changes before packaging"
+    tracked=$(git -C "$repo" ls-tree --name-only "$commit" -- $notices)
+    for notice in $tracked; do set -- "$@" "$notice"; done
     mkdir "$stage/source"
-    git -C "$repo" archive "$commit" kong/plugins/boxer kong/README.md > "$stage/source.tar"
+    git -C "$repo" ls-tree -rz --name-only "$commit" -- "$@" > "$stage/sources"
+    git -C "$repo" archive "$commit" -- "$@" > "$stage/source.tar"
     tar -xf "$stage/source.tar" -C "$stage/source"
     repo="$stage/source"
+    [ -z "$(find "$repo" -type l -print)" ] || fail 'Boxer source contains symlinks'
     rock=kong-plugin-boxer-$version-1
     for suffix in rockspec all.rock rockspec.sha256 all.rock.sha256; do
       [ ! -e "$output/$rock.$suffix" ] && [ ! -L "$output/$rock.$suffix" ] ||
@@ -314,13 +329,13 @@ package_bundle() {
   case "$component" in
     boxer|boxer-jq) package_plugin ;;
     cli) package_cli ;;
-    manager-ui) package_manager_ui ;;
+    manager-ui|editor) package_ui ;;
   esac
-  for notice in LICENSE LICENSE.txt LICENSE.md NOTICE NOTICE.txt NOTICE.md COPYING; do
+  for notice in $notices; do
     if [ -f "$repo/$notice" ]; then cp "$repo/$notice" "$payload/"; fi
   done
   if [ "$component" = boxer ]; then
-    python3 "$script_dir/boxer.py" inventory "$payload" "$commit"
+    python3 "$script_dir/boxer.py" inventory "$payload" "$commit" "$repo" "$stage/sources"
   fi
   tree_sums "$payload" > "$payload/SHA256SUMS"
   (

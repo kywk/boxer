@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { useDeployment } from './editor/useDeployment.ts'
 import { drafts } from './manager/drafts.ts'
 import { fileDraft, readLabFile, readYaml, restoreFile } from './prototype/localFile.ts'
 import { inspect } from './prototype/document.ts'
@@ -277,15 +278,15 @@ test('儲存失敗與未匯出各自觸發離開警告，錯誤原文保留有�
 
 test('Manager 實例各自儲存，復原同步選取和追蹤有效性', async t => {
   const scope = editorScope(t)
-  const open = id => scope.run(() => {
+  const open = () => scope.run(() => {
     const session = { text: source, update() {} }
-    const draft = useFileDraft({ id, source, writable: true, session })
+    const draft = useFileDraft({ id: 'managed', source, writable: true, session })
     const selection = useSelection(draft.graph, draft.selected, draft.locked, draft.change)
     const trace = useSimulationTrace(draft.graph, draft.blocked, () => draft.current.value.issue)
     return { session, draft, selection, trace }
   })
-  const { draft, selection, trace, session } = open('A')
-  const other = open('B')
+  const { draft, selection, trace, session } = open()
+  const other = open()
   trace.breakpoint.value = 'policies'
   assert.equal(trace.run(false), 'policies')
   assert.equal(trace.cursor.value, 1)
@@ -304,6 +305,7 @@ test('Manager 實例各自儲存，復原同步選取和追蹤有效性', async 
   draft.travel(true)
   await nextTick()
   assert.equal(selection.node.value.id, 'compose')
+  assert.equal(session.text, source)
   assert.ok(!trace.stale.value)
   assert.ok(trace.status.value.policies)
 })
@@ -387,4 +389,22 @@ test('離線 Editor · 三檔匯入與 jq 修改後以發行包 WASM 對照 CLI'
   assert.deepEqual(reply, JSON.parse(cli('simulate', ...args, '--case', tests.firstCase)))
   assert.deepEqual(await execute(request), {passed:1})
   assert.match(cli('test', ...args), /^1 mock cases passed/)
+})
+
+test('部署查證僅接受目前 Route 的作業，送出後等待查證結果', async () => {
+  const binding = { targetId:'t', flowId:'f', instanceId:'i', routeId:'r' }
+  const path = '/w/deployments/job'
+  const job = { ...binding, deploymentId:'job', status:'UNKNOWN', actions:['reconcile'] }
+  const deployment = useDeployment(async (url, body) => {
+    if (url === path) return job
+    assert.equal(url, path + '/reconcile')
+    assert.deepEqual(body, { reason:'確認' })
+    return { deploymentId:'job', status:'UNKNOWN' }
+  }, '/w')
+  await assert.rejects(deployment.refresh({...binding, routeId:'other'}, 'job'), /不符/)
+  await deployment.refresh(binding, 'job')
+  assert.deepEqual(deployment.job.value.actions, ['reconcile'])
+  await deployment.reconcile(binding, 'job', '確認')
+  assert.equal(deployment.job.value.actions, undefined)
+  assert.ok(deployment.locked.value)
 })

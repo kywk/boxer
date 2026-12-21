@@ -1,5 +1,5 @@
 import { computed, shallowRef } from 'vue'
-import { ApiError, segment, type Job, type Snapshot, type management } from './management'
+import { ApiError, segment, type Job, type Snapshot, type management } from './management.ts'
 
 type Submission = { path: string; body: object; key: string; expectedId?: string }
 
@@ -8,18 +8,17 @@ export function useDeployment(request: ReturnType<typeof management>['request'],
   const pending = shallowRef<Submission>()
   const locked = computed(() => !!pending.value || !!job.value && !['ACTIVE', 'FAILED'].includes(job.value.status))
 
-  function check(data: Job, instance: Snapshot, expectedId?: string) {
+  function check(data: Job, instance: Snapshot, expectedId?: string, detail = false) {
     if ('exportOnly' in data || !data.deploymentId || !data.status || (expectedId && data.deploymentId !== expectedId)
-      || (data.flowId && data.flowId !== instance.flowId)
-      || (data.targetId && data.targetId !== instance.targetId)
-      || (data.instanceId && data.instanceId !== instance.instanceId)) {
+      || (['flowId', 'targetId', 'instanceId', 'routeId'] as const).some(key =>
+        (detail || key in data) && data[key] !== instance[key])) {
       throw new Error('部署資料與目前實例不符')
     }
     job.value = data
   }
 
   async function refresh(instance: Snapshot, id: string) {
-    check(await request<Job>(scope + '/deployments/' + segment(id)), instance, id)
+    check(await request<Job>(scope + '/deployments/' + segment(id)), instance, id, true)
   }
 
   async function submit(instance: Snapshot, operation: Submission) {

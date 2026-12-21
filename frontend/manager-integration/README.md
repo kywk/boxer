@@ -8,9 +8,9 @@ sh install.sh "${GUI:?}" "${NEW_GUI:?}" "${EDITOR_DIST:?}" --managed default w1 
 
 最後三項依序為 Manager workspace（OSS 固定為 `default`）、受管 workspaceId、targetId，請替換成同一環境的核准對應。每份 GUI 限一組，識別碼限英數、底線和連字號。沿用 install.sh 的 OSS 3.9.1、Enterprise 3.10.0.0 build.sha1 與入口配對檢查，未知版本拒絕產生新 GUI。停用時換回原始 GUI，保留獨立 Editor。
 
-部署新 GUI 後，從 Plugins 或 Route 進入 Boxer 詳情或編輯頁，按「全頁開啟 Boxer 受管編輯器」。Manager 透過既有 K_CONFIG 讀取已儲存的 Route 綁定，忽略未送出的表單。Editor 以 `?mode=managed&workspaceId=…&targetId=…&instanceId=…&routeId=…` 重新驗證身分、實例與能力。受管入口不接收 iframe 訊息，v2 拒絕時不回退到 demo PATCH。確認作業已達 ACTIVE 後，按「返回 Manager 原實例」重新載入原頁。需允許 sessionStorage，僅保留原頁路徑和 routeId。
+部署新 GUI 後，從 Plugins 或 Route 進入 Boxer 詳情或編輯頁，按「全頁開啟 Boxer 受管編輯器」。Manager 透過既有 K_CONFIG 讀取已儲存的 Route 綁定，忽略未送出的表單。Editor 以 `?mode=managed&from=manager&workspaceId=…&targetId=…&instanceId=…&routeId=…` 重新驗證身分、實例與能力。受管入口不接收 iframe 訊息，v2 拒絕時不回退到 demo PATCH。Editor 在新分頁開啟。確認作業已達 ACTIVE 後，按「關閉並返回原實例」。Manager 原頁重新取得焦點時會重讀綁定。
 
-以 Node 22 執行 `node managed-check.mjs` 驗證延遲回應、唯讀入口與返回隔離。各 GUI build 仍須依 [V10](../../docs/composition/distribution/validation.md) 實機驗收。
+以 Node 22.18 以上執行 `node managed-check.mjs` 驗證延遲回應、新分頁返回與 v2 草稿隔離。各 GUI build 仍須依 [V10](../../docs/composition/distribution/validation.md) 實機驗收。
 
 ## B4 U1　舊版實驗宿主（未指定 --managed）
 

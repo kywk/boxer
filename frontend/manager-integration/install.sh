@@ -23,7 +23,6 @@ if [ "$#" -gt 3 ]; then
     case "$id" in ''|*[!a-zA-Z0-9_-]*) fail 'Invalid managed mapping' ;; esac
   done
   [ "$mode" != oss ] || [ "$5" = default ] || fail 'OSS requires default workspace'
-  grep -q '</body>' "$editor/index.html" || fail 'Missing Editor body'
   host=managed.js
   mode="$mode,$5,$6,$7"
 fi
@@ -34,8 +33,5 @@ folder=boxer-manager-$(date +%s)-$$
 mkdir "$out/$folder"
 cp "$here/$host" "$here/protocol.js" "$here/graph.js" "$out/$folder/"
 cp -R "$editor" "$out/$folder/editor"
-if [ "$host" = managed.js ]; then
-  sed "s|</body>|<script type=\"module\" src=\"../managed.js?$mode\"></script></body>|" "$editor/index.html" > "$out/$folder/editor/index.html"
-fi
 sed "s|</body>|<script type=\"module\" src=\"/__km_base__/$folder/$host?$mode\"></script></body>|" "$gui/index.html" > "$out/index.html"
 echo "$folder"
