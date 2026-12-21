@@ -187,3 +187,40 @@ CREATE TABLE IF NOT EXISTS managed_previews (
     expires_at timestamptz NOT NULL,
     FOREIGN KEY(workspace,flow,target) REFERENCES managed_bindings
 );
+
+-- Nonempty inventory explicitly opts into the atomic platform protocol.
+ALTER TABLE managed_targets ADD COLUMN IF NOT EXISTS expected_nodes jsonb NOT NULL DEFAULT '[]';
+CREATE TABLE IF NOT EXISTS managed_jobs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace text NOT NULL, flow text NOT NULL, target text NOT NULL,
+    instance uuid NOT NULL, route uuid NOT NULL, admin_root text NOT NULL,
+    expected_nodes jsonb NOT NULL, preview text NOT NULL REFERENCES managed_previews,
+    revision text NOT NULL, previous text NOT NULL, actor text NOT NULL,
+    status text NOT NULL, checking boolean NOT NULL DEFAULT false,
+    actual text NOT NULL DEFAULT '', observations jsonb NOT NULL DEFAULT '[]',
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY(workspace,flow,target) REFERENCES managed_bindings,
+    FOREIGN KEY(workspace,flow,revision) REFERENCES managed_revisions,
+    UNIQUE(workspace,flow,revision)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS managed_one_instance ON managed_jobs(workspace,target,instance)
+ WHERE status NOT IN ('ACTIVE','FAILED');
+CREATE UNIQUE INDEX IF NOT EXISTS managed_one_route ON managed_jobs(workspace,target,route)
+ WHERE status NOT IN ('ACTIVE','FAILED');
+CREATE TABLE IF NOT EXISTS managed_requests (
+    request_id bigint GENERATED ALWAYS AS IDENTITY,
+    workspace text, target text, flow text, operation text, actor text, key_hash text,
+    request_hash text NOT NULL, deployment uuid NOT NULL REFERENCES managed_jobs,
+    reason text NOT NULL, recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(workspace,target,flow,operation,actor,key_hash)
+);
+CREATE TABLE IF NOT EXISTS managed_events (
+    event_id bigint PRIMARY KEY DEFAULT nextval(pg_get_serial_sequence('composition_exports','event_id')),
+    deployment uuid NOT NULL REFERENCES managed_jobs, actor text NOT NULL,
+    operation text NOT NULL, reason text NOT NULL, status text NOT NULL,
+    actual text NOT NULL, observations jsonb NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS managed_request_history ON managed_requests(deployment,request_id DESC);
+CREATE INDEX IF NOT EXISTS managed_pending ON managed_jobs(created_at)
+ WHERE checking OR status IN ('QUEUED','APPLYING','CP_ACCEPTED','SYNCING');

@@ -35,8 +35,9 @@ func (s *server) compositionRoutes(handle func(string, string, func(http.Respons
 		return s.list(w, r, `SELECT revision,source AS "sourceRevision",hash AS "planHash",id AS "deploymentId",status,target FROM composition_exports WHERE workspace=$1 AND flow=$2 ORDER BY revision DESC`, r.workspace, r.flow)
 	}, s.managedRevisions))
 	handle("POST "+one+"/validate", "Developer", s.forBinding(s.compositionPublish, s.managedValidate))
-	handle("POST "+one+"/deployments", "Publisher", s.forBinding(s.compositionPublish, nil))
+	handle("POST "+one+"/deployments", "Publisher", s.forBinding(s.compositionPublish, s.managedSubmit))
 	handle("GET "+scope+"/deployments/{deploymentId}", "Viewer", s.compositionJob)
+	handle("POST "+scope+"/deployments/{deploymentId}/reconcile", "Publisher", s.managedSubmit)
 	handle("GET "+scope+"/audit-events", "Admin", s.auditEvents)
 }
 

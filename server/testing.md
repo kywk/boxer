@@ -44,7 +44,18 @@
 ## F4-02 受管實例與預覽
 
 - 平台先登錄 `managed_targets`、`managed_revisions`、`managed_bindings`。沿用 `workspaceAdmin`，每工作區一個目標，`admin_root` 必須與後端解析結果完全相同。實例及專屬 Route 由平台核實，版本採新增保存。未登錄的實例回 404。
-- 僅在平台已查證 Traditional 原子更新或具失效隔離的單一入口時，設定 `topology=traditional`、`runtime_version`、`write_proof=atomic` 或 `fenced` 與有限的 `proof_until`。證據失效立即撤銷。含 jq 的產物須先通過目標 jq 及資料揭露審查，再將完整 `artifactHash` 放入 `approved_artifacts` 字串陣列。政策或執行版本變更時同步清除舊核准。必要 Mock 測試由平台提供 `suite_yaml`，環境名稱為 `catalog`。
+- 僅在平台已查證 Traditional 原子更新時，設定 `topology=traditional`、`runtime_version`、`write_proof=atomic` 與有限的 `proof_until`。證據失效立即撤銷。含 jq 的產物須先通過目標 jq 及資料揭露審查，再將完整 `artifactHash` 放入 `approved_artifacts` 字串陣列。政策或執行版本變更時同步清除舊核准。必要 Mock 測試由平台提供 `suite_yaml`，環境名稱為 `catalog`。
 - Cookie 用戶從 v2 GET 取得 `X-CSRF-Token`，寫入時帶同源 Origin 與該標頭。實例回應提供 `baseRevision`、`baseline`、`environmentVersion`。草稿首次 PUT 帶 `If-None-Match: *`，後續帶草稿的強 ETag。
-- F4-03 在發布交易及實際套用前呼叫 `s.recheckPreview(tx,r,id)`，傳入原發布者與工作區、流程。成功才可使用回傳的候選設定。預覽最長五分鐘，仍須另外確認同一份差異、實作冪等、排他與稽核。受管流程目前封閉舊部署入口。
 - `TestManagedControl` 使用隔離的 `BOXER_TEST_DATABASE_URL` 與本機模擬 Admin API，測試環境不設定 `BOXER_KONG_WORKSPACES`。
+
+## F4-03 受管部署
+
+沿用 [v2 管理契約](../docs/composition/distribution/management-api.md)。Publisher 自行驗證、檢視差異後，以同一身分 POST `{"previewId":"…","reason":"…"}` 確認。發布與查證各帶 `Idempotency-Key`。202 後輪詢 Location，僅 `ACTIVE` 表示已生效。GET 回傳 `revisionId`、`baseRevision`、`expectedHash`、`previousHash`、`actualHash`、`nodes`、`issues`、`actions`。若 actions 包含 `reconcile`，可 POST `{"reason":"…"}` 到該 Location 下的 `/reconcile`。查證中 `reconciling=true`，保留原狀態與隔離。回復請用歷史 revisionId 和最新實例基準重新驗證，再以新鍵部署。
+
+### 平台前提
+
+原生 Kong Admin API 不提供以下擴充。預設 `expected_nodes=[]`，禁止回寫。只有在已驗證下列介面、時鐘同步且停用同範圍舊寫入入口後，平台才能登錄 `managed_targets.expected_nodes` 為完整、非空且無重複的節點 ID 字串陣列，配合有效的 atomic 證明。僅有 fenced 標記仍拒絕。對固定 Admin root 使用 `/boxer/atomic/{deploymentId}`，禁止轉址及 PATCH 回退。
+
+- POST 傳 `instanceId`、`routeId`、`remoteHash`、`expiresAt`、`config`。平台必須在同一原子操作內確認未逾期、作業未執行且未封存、完整外掛與 Route 仍符合 remoteHash，僅更動 config。摘要為 Go encoding/json 序列化 `[plugin,route]` 後的 SHA-256 小寫十六進位值。成功回傳 deploymentId 和 status，僅接受 `ACCEPTED` 或確定未改動且不會再執行的 `REJECTED_UNCHANGED`。
+- GET 附 `nonce`、`instanceId`、`routeId`、`expiresAt`，只查詢並做無副作用的探測。回傳相同 nonce、deploymentId、instanceId、routeId、sealed 與 nodes。只有能證明無在途寫入且永久拒絕此作業的延遲寫入時才能回 sealed=true。查無作業紀錄本身不足以證明。各節點回 nodeId、observedAt（本次查詢期間的 RFC3339 時間）、artifactHash（與驗證同格式）及 behaviorVerified（實測符合該版本）。服務另讀回外掛及 Route 比對。中斷的 APPLYING 轉 UNKNOWN，保留封鎖等待 Publisher 查證。
+- `TestManagedControl` 使用 PostgreSQL 與模擬平台，`TestManagedEvidence` 檢查無效節點證據。實體平台原子性、管理停機期間的代理流量須另行驗收。

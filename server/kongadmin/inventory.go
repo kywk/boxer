@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -232,4 +233,18 @@ func ReadBound(ctx context.Context, workspace, root, instance, routeID string) (
 	}
 	err = a.call(ctx, "GET", "/routes/"+routeID, nil, &routeData)
 	return
+}
+
+// AtomicCall is restricted to a provisioned platform extension. Plain Kong
+// Admin PATCH cannot compare the complete plugin and route atomically.
+func AtomicCall(ctx context.Context, workspace, root, deployment string, query url.Values, change, result any) error {
+	a, err := workspaceAdmin(workspace)
+	if err != nil || a.root != root {
+		return errAdmin
+	}
+	path := "/boxer/atomic/" + deployment
+	if change == nil {
+		return a.call(ctx, "GET", path+"?"+query.Encode(), nil, result)
+	}
+	return a.call(ctx, "POST", path, change, result)
 }
