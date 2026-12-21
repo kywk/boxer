@@ -1,16 +1,20 @@
-# Boxer Frontend
+# Boxer 前端
+
+編輯 Composition YAML 請使用 [獨立 Editor](b1/README.md)。在 Kong Manager 開啟實例請使用 [Manager 轉接程式](manager-integration/README.md)。以下指令適用於 frontend/src 的 Gateway IR 介面。
+
+## Gateway IR 編輯器
 
 Vue 3 + Vue Flow + TypeScript 視覺化流程編輯器。
 
 ## 開發
 
 ```bash
-npm install
-npm run dev      # → http://localhost:5173
+npm ci
+npm run dev      # → http://localhost:5173/?prototype
 npm run build    # 生產建置
 ```
 
-搭配 codegen service 使用時，需先啟動後端：
+開發站台首頁使用受管工作區。開啟 Gateway IR 編輯器時請保留所列的查詢參數。匯出程式碼前請在另一個終端機從 frontend 目錄啟動 codegen 服務。
 
 ```bash
 cd ../codegen

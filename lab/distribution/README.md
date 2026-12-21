@@ -1,8 +1,8 @@
-# 獨立發行 QA（F1-03／F7-01）
+# 獨立發行 QA（套件與跨目標）
 
-依 [V03、V12 驗收矩陣](../../docs/composition/distribution/validation.md) 與
-[安裝契約](../../docs/composition/distribution/packaging.md) 執行。
-本輪環境、工件、判定及限制見 [BASELINE.md](BASELINE.md)。
+依 [V03、V12 驗收矩陣](../../docs/requirements/validation.md) 與
+[安裝契約](../../docs/guides/installation.md) 執行。
+[實機驗收紀錄](../../docs/tracking/devlog/lab/distribution/BASELINE.md)提供各版本結果及適用範圍。
 
 ## 重跑入口
 
@@ -18,7 +18,7 @@
 | `--image`／`--context` | 本機快取的 Kong 映像及 Unix socket Docker context |
 | `--rock-installer` | 僅用於離線安裝 rock 的本機映像，預設沿用 `--image`。安裝後將模組唯讀掛載至原生目標映像執行預檢與流量驗證 |
 | `--worker-dir` | 已解包、含 `SHA256SUMS`、`dependencies.txt` 和執行檔的 protocol 1 worker 版本目錄。依 daemon 架構選擇工件 |
-| `--native-libs-from` | 舊版 tar 曾缺 libjq 時，可從指定的本機映像取出必要相依，於原始 Kong 唯讀掛載。與 `--worker-dir` 互斥 |
+| `--native-libs-from` | tar 缺少 libjq 時，可從指定的本機映像取出必要相依，於原始 Kong 唯讀掛載。與 `--worker-dir` 互斥 |
 | `--modules-from` | 離線 Go module proxy 檔案來源（例如既有 `cache/download`）。只複製鎖定版本的檔案到本次 QA 快取 |
 | `--v03-only` | 單跑套件、實際 Kong 與解除引用／移除驗收。省略時一併執行 V12 |
 
@@ -52,7 +52,7 @@ protocol 1 的 worker 以執行身分不可寫入的 bind 掛載，執行檔為
 ## 共用測資與證據
 
 [固定案例](cases.json) 以既有 [C001](../../docs/composition/examples/composition.yaml)、
-[訂單](order.yaml)（沿用 B3 來源並明列 Content-Type）、[Offers](offers.yaml)、
+[訂單](order.yaml)（明列 Content-Type）、[Offers](offers.yaml)、
 [上游失敗／逾時](fault.yaml) 與[超額](budget.yaml) 為來源。相同案例產生 TestSuite
 及隔離上游的回覆，僅針對實機替換服務 URL。預期值固定於案例文件。
 本入口的固定集合適用含 branch／switch 能力的候選，較早版本需另驗 Offers 生成階段拒絕。
@@ -67,7 +67,7 @@ protocol 1 的 worker 以執行身分不可寫入的 bind 掛載，執行檔為
 - Kong 從乾淨基礎映像讀 Schema，透過實際 Nginx worker 核對 handler／schema
   載入路徑；檢查原路由的 bundled 外掛與上游收件，解除 Boxer 引用、移除版本目錄，
   再以乾淨節點驗相同原路由。非法 jq 直接送 Admin API 並驗拒絕結果。
-- 目標能力負例取自 [既有能力表](../../docs/composition/stabilization/capabilities.md)，
+- 目標能力負例取自 [既有能力表](../../docs/requirements/capabilities.md)，
   分別核對 flow onError、GET Call inputs.body、重複路徑參數及非法 jq 的產生結果。
 
 所有本次產物在 `~/workspace/tests/boxer/dist-waves/receipts/runs/<runId>`，Docker

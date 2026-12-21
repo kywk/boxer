@@ -1,19 +1,19 @@
-# F8 離線候選收件
+# 離線候選收件
 
-此工具依 [發行清單契約](../../docs/composition/distribution/packaging.md#發行清單與相容矩陣) 實作本機清單、SHA-256、獨立簽章與收件拒絕流程。執行環境需 Python 3.9 以上與 OpenSSL。正式簽署身分、信任根、撤銷更新方式與對外發行仍待發行負責人定案。
+此工具依 [發行清單契約](../../docs/guides/installation.md#發行清單與相容矩陣) 實作本機清單、SHA-256、獨立簽章與收件拒絕流程。執行環境需 Python 3.9 以上與 OpenSSL。正式簽署身分、信任根、撤銷更新方式與對外發行仍待發行負責人定案。
 
 ## 準備收件
 
-複製 [receipt.example.json](receipt.example.json) 至候選目錄外，依實際交付的 F1–F7 工件填入欄位。範本的待填值與 `NOT_RUN` 須以真實來源、平台、驗收與審查結果替換。候選目錄由收件者控制，驗證期間及交接時保持檔案固定。
+複製 [receipt.example.json](receipt.example.json) 至候選目錄外，依候選版本的工件填入欄位。範本的待填值與 `NOT_RUN` 須以真實來源、平台、驗收與審查結果替換。候選目錄由收件者控制，驗證期間及交接時保持檔案固定。
 
 - `release` 使用獨立候選識別碼，`sourceCommit` 填入乾淨建置來源的完整 Git SHA，`signerId` 填入預先核准的簽署身分。
 - 每個工件須有唯一路徑及 id。格式可使用 `tar.gz`、`tar`、`rockspec`、`rock`、`oci-archive`、`dockerfile`、`helm-chart`、`zip`、`binary`、`json` 或 `yaml`。平台使用 `os/arch`、跨平台的 `any` 或多架構映像的 `multi`。相依項目以 `dependencies` 列出工件 id。
 - 每個工件都須附 SBOM、來源證明、授權聲明、建置工具版本、機密掃描、漏洞掃描、測試報告、文件及散布審查紀錄。散布審查完成並核准後填入 `reviewResult: "PASS"`。共用報告可重複引用同一個檔案。
 - `filename` 一律使用候選目錄下的相對路徑。工件與證據皆可在收件資料先填入上游提供的 `sha256`、`size`，工具會核對提供的值，並補齊未填入的值。輸出清單中的各檔案欄位均含小寫十六進位 SHA-256 與位元組數量。
-- OCI 以 `format: "oci-archive"` 附上實際的離線匯出檔，`ociRef` 使用 `repository@sha256:<digest>` 固定映像或索引摘要。檔案的 `sha256` 與 `size` 對應整份匯出檔的位元組。只有 registry 參照的收件視為缺件。OCI 內部索引、layer、各平台與基底映像摘要的對照由 F3 證據負責。
-- `compatibility` 每列須含 `result: "PASS"` 與驗收證據，`artifactIds` 列出該組合驗證過的工件及其相依 id。納入候選的每個工件都須有對應 PASS 列。F7 的其他結果保留於原始驗收報告。協定 1 使用 Linux 對應架構的 `boxer-jq-worker`。既有相容組合可用 `protocol: "legacy"` 與 `workerId: null`。Manager 整合工件（`manager-adapter`、`manager-integration`、`manager-ui`）的相容列另填入 `manager` 的 `build`、`adapterId` 及 `managementApiVersion`。
+- OCI 以 `format: "oci-archive"` 附上實際的離線匯出檔，`ociRef` 使用 `repository@sha256:<digest>` 固定映像或索引摘要。檔案的 `sha256` 與 `size` 對應整份匯出檔的位元組。只有 registry 參照的收件視為缺件。OCI 內部索引、layer、各平台與基底映像摘要的對照由 整合映像的證據負責。
+- `compatibility` 每列須含 `result: "PASS"` 與驗收證據，`artifactIds` 列出該組合驗證過的工件及其相依 id。納入候選的每個工件都須有對應 PASS 列。驗收的其他結果保留於原始驗收報告。協定 1 使用 Linux 對應架構的 `boxer-jq-worker`。既有相容組合可用 `protocol: "legacy"` 與 `workerId: null`。Manager 整合工件（`manager-adapter`、`manager-integration`、`manager-ui`）的相容列另填入 `manager` 的 `build`、`adapterId` 及 `managementApiVersion`。
 
-發行人員須核對證據內容確實對應工件摘要、來源 SHA、平台及審查結果。證據的 SHA-256 保護交付檔案的完整性，內容的真實性與審查結論由 F7、F8 負責人確認。
+發行人員須核對證據內容確實對應工件摘要、來源 SHA、平台及審查結果。證據的 SHA-256 保護交付檔案的完整性，內容的真實性與審查結論由 相容驗收與發行審查 負責人確認。
 
 ## 設定離線信任
 

@@ -1,6 +1,6 @@
-# Boxer F3 映像組裝
+# Boxer 映像組裝
 
-預設使用 OSS Kong 3.9.1 與 worker 0.1.0-dev（協定 1）。輸入沿用 [F1、F2 發行契約](../../docs/composition/distribution/packaging.md)，採用已通過 F2 協定一預檢的外掛成品。同一批外掛可選 tar 或 all.rock，組裝時校驗外部 SHA-256、套件內逐檔摘要、Kong 版本、worker 版本與 ELF 架構。正式發行前的簽章與相容驗收另依 F7、F8 執行。
+預設使用 OSS Kong 3.9.1 與 worker 0.1.0-dev（協定 1）。輸入沿用 [外掛與 worker 發行契約](../../docs/guides/installation.md)，採用已通過協定 1預檢的外掛成品。同一批外掛可選 tar 或 all.rock，組裝時校驗外部 SHA-256、套件內逐檔摘要、Kong 版本、worker 版本與 ELF 架構。正式發行前的簽章與相容驗收另依 相容驗收與發行審查 執行。
 
 準備下列已驗證的工件及校驗檔。
 
@@ -52,4 +52,4 @@ docker run --rm --pull=never --network none \
   -e KONG_DECLARATIVE_CONFIG=/kong.json "$image"
 ```
 
-`kong.json` 可用 `{"_format_version":"3.0","services":[]}`。在容器內以 Gateway 使用者執行版本目錄的 `check-kong.sh`（F2 整合後版本），再從 loopback Admin API 讀取 `/schemas/plugins/boxer`，依 [V06](../../docs/composition/distribution/validation.md) 驗證實際流量、離線重啟與依前版摘要回切。
+`kong.json` 可用 `{"_format_version":"3.0","services":[]}`。在容器內以 Gateway 使用者執行版本目錄的 `check-kong.sh`（含協定 1），再從 loopback Admin API 讀取 `/schemas/plugins/boxer`，依 [V06](../../docs/requirements/validation.md) 驗證實際流量、離線重啟與依前版摘要回切。

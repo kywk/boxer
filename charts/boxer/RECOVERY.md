@@ -1,4 +1,4 @@
-# F6-01 升版、混版與回復操作稿
+# 升版、混版與回復操作稿
 
 在核准的隔離 Kubernetes 目標演練預建及 init 模式，各使用至少兩個 Gateway Pod，並準備合成上游及相同的基準站台。以下指令由平台人員以明確指定的 context、namespace 與 release 執行。
 
@@ -56,6 +56,6 @@ helm --kube-context "$context" -n "$namespace" rollback "$release" "$known_good_
 kubectl --context "$context" -n "$namespace" rollout status "deployment/$release" --timeout=10m
 ```
 
-4. 對照所有目標節點的工件摘要、設定指紋、Schema 與 readiness，再逐節點執行 [V11 基準流量](../../docs/composition/distribution/validation.md) 及既有非 Boxer 路由。全部與基準一致才解除隔離與設定凍結。無法查證或仍有部分失敗則保留事件紀錄並持續隔離。
+4. 對照所有目標節點的工件摘要、設定指紋、Schema 與 readiness，再逐節點執行 [V11 基準流量](../../docs/requirements/validation.md) 及既有非 Boxer 路由。全部與基準一致才解除隔離與設定凍結。無法查證或仍有部分失敗則保留事件紀錄並持續隔離。
 
 移除前由設定所有者保護聚合入口，撤除所有 Boxer 實例及委派引用，核對其餘外掛與原路由後再移除 Chart 部署。依發行契約保留版本及稽核紀錄。

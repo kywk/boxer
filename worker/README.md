@@ -1,6 +1,6 @@
-# Boxer jq worker（F2-01，內部驗證）
+# Boxer jq worker（內部驗證）
 
-依 [協定 1](../docs/composition/distribution/packaging.md) 每次啟動一個 Linux 程序。
+依 [協定 1](../docs/guides/installation.md) 每次啟動一個 Linux 程序。
 獨立版本暫用 0.1.0-dev。使用靜態 musl、libjq、Oniguruma、libseccomp，
 無需安裝系統函式庫。各架構以 dependencies.txt 記錄實際版本。
 Linux 4.14+ 為候選基線，須允許 no_new_privs 與額外的 seccomp filter。

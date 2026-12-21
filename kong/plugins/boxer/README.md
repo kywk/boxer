@@ -4,7 +4,7 @@
 `KONG_LUA_PACKAGE_PATH='/opt/?.lua;;'`、`KONG_PLUGINS=bundled,boxer`。
 保留 worker.lua 與 jq_single.lua 同層。無須安裝 boxer-jq。
 
-未設定 `BOXER_JQ_WORKER` 時才使用舊模式。僅限相容矩陣核准的
+未設定 `BOXER_JQ_WORKER` 時才使用內附 Lua worker 模式。僅限相容矩陣核准的
 Linux Kong Gateway 3.10.0.0 映像，需 ngx.pipe、/usr/bin/prlimit、
 /usr/local/bin/luajit、libseccomp.so.2 與符合 worker.lua ABI 的
 /usr/local/kong/lib/libjq.so.1。部署前核對映像與 ABI。
@@ -19,12 +19,12 @@ export KONG_NGINX_MAIN_ENV='BOXER_AGGREGATE_SERVICES; env BOXER_JQ_WORKER'
 ```
 
 設定空值或啟動失敗均拒絕執行。切換前確認 Nginx 實際保留兩個變數，
-否則外掛無法區分遺漏與未設定。舊模式設定 `KONG_NGINX_MAIN_ENV=BOXER_AGGREGATE_SERVICES`，將
+否則外掛無法區分遺漏與未設定。內附 Lua worker 模式設定 `KONG_NGINX_MAIN_ENV=BOXER_AGGREGATE_SERVICES`，將
 `BOXER_AGGREGATE_SERVICES` 設為邏輯服務名到完整 origin 的 JSON 物件。
 每份圖的 services 須與它完全一致。只接受 HTTPS 或 127.0.0.1 HTTP，
 拒絕重複鍵、帳密、路徑與查詢參數。維運端仍須限制 DNS、網路出口及 Admin API。
-Route 可綁定舊 plan、aggregate 或 proxy。Service 僅能綁定 proxy，不能同時指定
-Route。舊 plan 與 plan_hash 不得混用圖設定。
+Route 可綁定config.plan、aggregate 或 proxy。Service 僅能綁定 proxy，不能同時指定
+Route。config.plan 與 plan_hash 不得混用圖設定。
 
 參考 lab/b2/gateway/kong.yaml 與 lab/b3/gateway/kong.yaml。Endpoint 攤平為
 method 與 path。aggregate 限 GET。proxy 支援 GET、POST、PUT、PATCH、DELETE。
@@ -44,7 +44,7 @@ JSON，再執行追加 GET 與隔離 jq。只有圖中的 call 使用 resty.http
 - 可引用 request.path.參數、request.body、service_response.body、jq 節點 ID、GET 節點的 body 或 status 及其兩欄物件。路徑參數須獨占一段，值限 1–256 個英數、底線、波浪號或連字號。response 僅允許 application/json，代理省略 status 或設 0 沿用上游狀態。
 - 最多 50 節點，maxCalls 預設及上限 30，含代理。maxConcurrent 預設 2、上限 10，按批次並行 GET。timeoutMs 預設 3000，流程最高 10000，單一 GET 最高 3000。請求、各次上游和 jq 各自限制 256 KiB。請另設入口緩衝與本文上限。
 - GET call 可設 `retry: {maxAttempts: 3, backoffMs: 20, exponential: true, jitter: true}`。預設一次，含首次最多三次。408、429、5xx、傳輸失敗與單次逾時可重試。固定退避可設 0–10000 ms，指數退避逐次加倍，抖動在當次退避範圍內隨機取值。Retry-After 秒數或 HTTP 日期指定最短等待，等待達剩餘流程期限就保留原失敗。每次嘗試都計入 maxCalls，超額回 500 BOXER_LIMIT_EXCEEDED。safe 不會開放其他方法或重送原生代理。
-- jq 支援 single、first、array。沿用 boxer-jq 的詞彙限制、獨立程序、清空環境僅留 LANG=C、seccomp、128 MiB、CPU 與 alarm 各一秒、64 筆上限，每個 Kong worker 同時最多四個子程序。副本另支援 first 提早停止，更新隔離程式時須同步檢查兩處。執行時仍由隔離程序編譯與求值，失敗不回退至行程內 jq。
+- jq 支援 single、first、array。沿用 boxer-jq 的詞彙限制、獨立程序、清空環境僅留 LANG=C、seccomp、128 MiB、CPU 與 alarm 各一秒、64 筆上限，每個 Kong worker 同時最多四個子程序。first 取第一筆後提早停止。執行時仍由隔離程序編譯與求值，失敗不回退至行程內 jq。
 - 不支援其他節點、動態標頭、非 JSON 串流、任意 URL 或完整 Go 執行語意。JSON 經 Lua CJSON 轉碼，長整數請用字串。未驗外部 HTTPS、其他映像或壓力負載。
 
 ## 條件與合併

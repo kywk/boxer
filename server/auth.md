@@ -1,6 +1,6 @@
 # Boxer 管理後台 OIDC
 
-未設定任何下列變數時沿用 D2 Bearer API，僅本機開發可設 `BOXER_DEV=1`。啟用 OIDC 時須關閉開發模式並完整設定以下五項，否則啟動失敗。
+未設定任何下列變數時沿用 Bearer API，僅本機開發可設 `BOXER_DEV=1`。啟用 OIDC 時須關閉開發模式並完整設定以下五項，否則啟動失敗。
 
 | 環境變數 | 設定 |
 | --- | --- |
@@ -31,4 +31,4 @@
 
 以 issuer 和 sub 的摘要識別帳號。群組名稱區分大小寫，各工作區分別取最高角色（Viewer、Developer、Publisher、Admin）。每次成功驗證身分後取代此帳號的 memberships 並撤銷舊 session，無符合群組時清除原授權並回 403。請先建立對應工作區，資料庫寫入失敗時整筆回滾。
 
-每個帳號只保留最近一次登入，session 最長一小時且不超過 ID token 效期。群組異動於下次登入同步，緊急停權須同步撤銷資料庫中該 actor 的 sessions 並移除 IdP 授權。每次 API 請求仍由 D2 檢查 session 效期與當下的工作區角色。若同時帶有 session cookie 與 Bearer，優先使用 cookie。
+每個帳號只保留最近一次登入，session 最長一小時且不超過 ID token 效期。群組異動於下次登入同步，緊急停權須同步撤銷資料庫中該 actor 的 sessions 並移除 IdP 授權。每次 API 請求仍由伺服器檢查 session 效期與當下的工作區角色。若同時帶有 session cookie 與 Bearer，優先使用 cookie。

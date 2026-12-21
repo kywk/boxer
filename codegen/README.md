@@ -1,6 +1,8 @@
-# Boxer Codegen
+# Gateway IR 產碼工具
 
-CLI 可將舊版 IR 另存為受管草稿。CLI 與 HTTP service 也能產生獨立的 Go handler 或 Lua 模組，供整合測試。這些模板不含 D2／D3 的授權、部署和完整執行預算。
+只接受 [Gateway IR](../docs/architecture/gateway-ir.md)。使用 boxer/v1 YAML 時，請改用 [Boxer CLI](../docs/guides/quickstart.md)。
+
+CLI 可將 Gateway IR 另存為受管草稿。CLI 與 HTTP service 也能產生獨立的 Go handler 或 Lua 模組，供整合測試。這些模板不含受管服務的授權、部署和完整執行預算。
 
 ## 遷移 v1.0
 
@@ -12,14 +14,14 @@ go run ./cmd migrate -input testdata/migrate-v1.json -output draft.json \
 ```
 
 - 只轉換單一路徑的 GET 呼叫與 200 回應。入口的單一 `:參數` 轉為 `{id}`，各呼叫須以同一參數作為路徑區段。回應使用平面物件對應，例如 `{'items': policies.items}`。只接受 X-Boxer-Test 回應標頭。
-- 僅支援固定重試間隔、最多三次嘗試、每次最多 3000 ms。沿用舊版 retry.delay 預設 1000 ms。skip 或 default-value 須加 `-confirm-optional` 才轉為選用。非預設策略需支援 D4 的管理端。線性步驟省略 program 與 onError。
+- 僅支援固定重試間隔、最多三次嘗試、每次最多 3000 ms。retry.delay 預設 1000 ms。skip 或 default-value 須加 `-confirm-optional` 才轉為選用。非預設策略需支援結構化流程的管理端。線性步驟省略 program 與 onError。
 - 遇到直接網址、分支、子流程、未知版本或不支援的運算即停止。保留原檔，逐一核對操作的方法、路徑和授權。另存的 draftVersion 為 1，適用於新建流程，未連線目錄或發布。請先透過管理端驗證並比對結果。
 
 ## 匯出前檢查與最小驗證
 
 獨立模板僅接受 v1.0、具名上游、JSONata 欄位／純量／相等比較／計數／平面物件，以及單層 all 分支各一次 HTTP 呼叫後接同一 Join。拒絕未展開子流程、JMESPath、重試、備援、錯誤邊、自訂標頭、請求本文與多步平行等設定。模擬器僅讀取提供的 mock，缺少資料時不會連線。
 
-執行 `go test ./...` 驗證原檔保護、草稿對應、策略限制、三個舊範例與匯出拒絕案例。另在編輯器以 URL 上游和空 mock 執行，應提示缺少資料且不發出請求。Lua 產碼測試未涵蓋安裝後的 Kong。
+執行 `go test ./...` 驗證原檔保護、草稿對應、策略限制、IR 範例與匯出拒絕案例。另在編輯器以 URL 上游和空 mock 執行，應提示缺少資料且不發出請求。Lua 產碼測試未涵蓋安裝後的 Kong。
 
 ## 使用方式
 

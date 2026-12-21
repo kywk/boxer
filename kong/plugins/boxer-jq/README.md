@@ -4,12 +4,12 @@
 `KONG_LUA_PACKAGE_PATH='/opt/?.lua;;'` 與 `KONG_PLUGINS=bundled,boxer-jq`，
 重啟 Kong。無須 Boxer、企業 jq 或外部服務。移除前先刪除實例，再還原環境變數及掛載。
 
-實測映像為 Linux `kong/kong-gateway:3.10.0.0` 無授權模式。需 ngx.pipe、
+驗證環境使用 Linux `kong/kong-gateway:3.10.0.0` 無授權模式。需 ngx.pipe、
 /usr/bin/prlimit、/usr/local/bin/luajit、libseccomp.so.2 與符合 worker.lua
 宣告的 /usr/local/kong/lib/libjq.so.1。其他映像須自行供應並核對 jv ABI，
 缺少原生執行環境時符合條件的轉換會失敗。未驗 OSS 映像或企業 jq 行為相容性。
 
-在 Route 的 plugins 陣列加入以下項目即可測試。欄位及預設值依 B1 讀回的 schema。
+在 Route 的 plugins 陣列加入以下項目即可測試。欄位及預設值依外掛 schema。
 
 ```yaml
 - name: boxer-jq
@@ -30,10 +30,6 @@
 - 每次轉換啟動獨立 LuaJIT，僅傳 LANG=C，程式和本文經 stdin 傳入。讀完後先套用 seccomp 系統呼叫允許清單再初始化 libjq，禁止開檔、讀取及建立連線。安裝失敗即停止。每 worker 最多同時四次，子程序位址空間 128 MiB、CPU 與 alarm 各一秒，最多 64 筆及 256 KiB 輸出。每次重新編譯，有程序啟動成本，未做壓測或完整安全稽核。
 - 請求 JSON 解析錯誤回 400，讀取失敗或過大 413，編碼不支援 415，併發超限 503，其他執行錯誤 500，皆不轉送。回應轉換失敗回 502。
 
-## R1 驗證
+## 驗證
 
-在儲存庫根目錄執行 `sh kong/tests/boxer-jq/run.sh`。本機無網路、無發布埠、DB-less 單 worker 測試通過。
-上游回送本文並計數，雙向 trace 依序只追加 req、res 各一次。
-涵蓋 charset、媒體不符、200/201/204/404、五種選項、空本文、零筆、多筆、null、Unicode、
-無效 JSON、語法錯誤、受限程式與超限。耗時請求被中止前並行請求已回 200。
-大整數 9007199254740993 原樣輸出保留，但 9007199254740992 加一仍為原值，識別碼建議使用字串。
+在隔離的專案副本執行 `sh kong/tests/boxer-jq/run.sh`。核對每個方向僅轉換一次，並涵蓋狀態碼、空本文、受限程式與超額拒絕。超過 JSON 安全整數範圍的識別碼請使用字串。

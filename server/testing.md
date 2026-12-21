@@ -1,4 +1,8 @@
-# 流程測試與固定版本子流程
+# 伺服器驗證與發布介面
+
+受管實例請先看[管理 API](../docs/architecture/management-api.md)。以下區分計畫 API、未登錄綁定的匯出流程與已登錄的受管實例。
+
+## 執行計畫的測試與固定版本子流程
 
 以下路徑皆以 `/api/v1/workspaces/{workspaceId}/flows/{flowId}` 為前綴，需要 Developer 以上權限。只使用去識別化的合成資料。案例存在 PostgreSQL，與草稿及發布版本分開。案例內容可由同工作區有權限的成員讀取，請勿放入認證資料。
 
@@ -30,7 +34,7 @@
 
 內部操作以 `_sub<指令索引>_` 開頭，索引從 0 起算。例如第一個指令引用的子流程在案例使用 `_sub0_customer`。父流程不可直接讀取這些內部變數。送往 Runtime 的計畫只包含展開結果。需要支援 program 的契約版本，舊契約會拒絕新增欄位。尚未支援跨 HTTP 聚合的可信預算傳遞，編譯時拒絕可辨識的受管入口，無法判斷外部別名或代理改寫。
 
-## B6-01 受管 Composition 發布（v2）
+## 未登錄實例的 Composition 匯出與發布（v2）
 
 預設只提供 `target: kong-export`。只在隔離環境設定 `BOXER_COMPOSITION_KONG_ENABLED=1` 與專用的 `BOXER_COMPOSITION_KONG_HOST`。沿用 `BOXER_KONG_ADMIN`、`BOXER_KONG_TOKEN`、`BOXER_KONG_WORKSPACES` 與逗號分隔的 `BOXER_KONG_PROBES`。探測網址須為無路徑的獨立 Proxy 根網址。Kong 須允許 Admin API 寫入、安裝支援原生 Composition 的 boxer，且其 `BOXER_AGGREGATE_SERVICES` 須與流程使用的服務一致。受管路由應由單一管理服務獨占寫入，Kong 的讀回比對無法防止外部寫入者在檢查與寫入之間修改設定。
 
@@ -41,16 +45,16 @@
 
 合成驗證使用 `BOXER_LAB_PG=postgres:16.11-alpine` 的一次性 PostgreSQL，以及 `TestManagement/managed` 建立的本機 HTTP 測試伺服器。此案例未驗證實體 Kong 拓撲。
 
-## F4-02 受管實例與預覽
+## 受管實例與預覽
 
 - 平台先登錄 `managed_targets`、`managed_revisions`、`managed_bindings`。沿用 `workspaceAdmin`，每工作區一個目標，`admin_root` 必須與後端解析結果完全相同。實例及專屬 Route 由平台核實，版本採新增保存。未登錄的實例回 404。
 - 僅在平台已查證 Traditional 原子更新時，設定 `topology=traditional`、`runtime_version`、`write_proof=atomic` 與有限的 `proof_until`。證據失效立即撤銷。含 jq 的產物須先通過目標 jq 及資料揭露審查，再將完整 `artifactHash` 放入 `approved_artifacts` 字串陣列。政策或執行版本變更時同步清除舊核准。必要 Mock 測試由平台提供 `suite_yaml`，環境名稱為 `catalog`。
 - Cookie 用戶從 v2 GET 取得 `X-CSRF-Token`，寫入時帶同源 Origin 與該標頭。實例回應提供 `baseRevision`、`baseline`、`environmentVersion`。草稿首次 PUT 帶 `If-None-Match: *`，後續帶草稿的強 ETag。
 - `TestManagedControl` 使用隔離的 `BOXER_TEST_DATABASE_URL` 與本機模擬 Admin API，測試環境不設定 `BOXER_KONG_WORKSPACES`。
 
-## F4-03 受管部署
+## 受管部署
 
-沿用 [v2 管理契約](../docs/composition/distribution/management-api.md)。Publisher 自行驗證、檢視差異後，以同一身分 POST `{"previewId":"…","reason":"…"}` 確認。發布與查證各帶 `Idempotency-Key`。202 後輪詢 Location，僅 `ACTIVE` 表示已生效。GET 回傳 `revisionId`、`baseRevision`、`expectedHash`、`previousHash`、`actualHash`、`nodes`、`issues`、`actions`。若 actions 包含 `reconcile`，可 POST `{"reason":"…"}` 到該 Location 下的 `/reconcile`。查證中 `reconciling=true`，保留原狀態與隔離。回復請用歷史 revisionId 和最新實例基準重新驗證，再以新鍵部署。
+沿用 [v2 管理契約](../docs/architecture/management-api.md)。Publisher 自行驗證、檢視差異後，以同一身分 POST `{"previewId":"…","reason":"…"}` 確認。發布與查證各帶 `Idempotency-Key`。202 後輪詢 Location，僅 `ACTIVE` 表示已生效。GET 回傳 `revisionId`、`baseRevision`、`expectedHash`、`previousHash`、`actualHash`、`nodes`、`issues`、`actions`。若 actions 包含 `reconcile`，可 POST `{"reason":"…"}` 到該 Location 下的 `/reconcile`。查證中 `reconciling=true`，保留原狀態與隔離。回復請用歷史 revisionId 和最新實例基準重新驗證，再以新鍵部署。
 
 ### 平台前提
 
