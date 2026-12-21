@@ -145,3 +145,52 @@
   & > .strip {background:var(--bg)}
   & > .strip .bad {overflow-wrap:anywhere; text-align:left}
 }
+
+/* Kong Manager 3.9.1. The iframe cannot inherit the host's KUI tokens. */
+.bx.kong-editor {
+  --bg:#f9fafb; --surface:#fff; --line:#e0e4ea; --muted:#52596e; --text:#000933;
+  --blue:#0044f4; --api:#0030cc; --jq:#3a3f51; --ok:#006d56; --error:#d60027;
+  font-family:Inter,Roboto,Helvetica,sans-serif;
+  & button, & input, & select, & textarea {border-radius:4px}
+  & button, & select {font-weight:500}
+  & button.primary:hover:enabled {color:white; background:#0030cc; border-color:#0030cc}
+  & header, & .editor nav {gap:6px; padding:7px 16px}
+  & .editor nav {min-height:48px}
+  & .editor nav button, & header button {padding:5px 9px; white-space:nowrap; min-height:32px}
+  & .editor nav button:not(.primary), & header button, & .editor > .strip button {
+    background:transparent; border-color:transparent;
+    &:enabled:hover {background:#eef3ff; color:var(--blue)}
+  }
+  & .editor nav .return {color:var(--blue); padding-left:0}
+  & .route-name {
+    border-left:1px solid var(--line); padding-left:14px; max-width:min(26vw,32ch);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  & .tabs {padding:0; background:none; border-radius:0; margin-right:8px}
+  & .editor nav .tabs button {border-radius:0; padding-inline:12px}
+  & .editor nav .tabs [aria-pressed=true] {color:var(--blue); box-shadow:inset 0 -2px var(--blue)}
+  & .editor > .strip {padding:4px 12px; gap:4px; background:var(--bg)}
+  & .editor > .strip button {padding:3px 7px; min-height:28px}
+  & .editor > .strip code {max-width:min(32ch,72vw); color:var(--muted)}
+  & .editor .tools {padding:8px 12px 4px}
+  & .editor .tools button, & .editor .tools select {padding:3px 7px}
+  & .canvas {background:var(--bg)}
+  & .diagram .node {border:1px solid #afb7c5; border-radius:6px; box-shadow:none}
+  & .diagram .node.chosen {border-color:var(--blue); outline:1px solid var(--blue); outline-offset:0}
+  & .diagram .node .title {font-size:14px; font-weight:600; color:var(--text)}
+  & .editor aside {padding:16px}
+  & .editor aside > select {font-size:14px}
+}
+@container (min-width:941px) {
+  .bx.kong-editor .editor {height:100dvh; min-height:520px}
+  .bx.kong-editor .editor .workspace {flex:1; height:auto; min-height:340px}
+}
+@container (max-width:1120px) {
+  .bx.kong-editor .editor nav {padding:6px 10px; gap:3px}
+  .bx.kong-editor .editor nav button {padding-inline:6px}
+  .bx.kong-editor .editor nav .fill {flex-basis:0}
+}
+@container (max-width:940px) {
+  .bx.kong-editor .route-name {max-width:54vw}
+  .bx.kong-editor .editor nav .fill {flex-basis:100%}
+}

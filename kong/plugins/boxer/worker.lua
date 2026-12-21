@@ -25,7 +25,8 @@ void jv_free(boxer_jv);
 ffi.C.alarm(1)
 local lib = ffi.load("/usr/local/kong/lib/libjq.so.1")
 local sec = ffi.load("libseccomp.so.2")
-local program = assert(io.read(tonumber(arg[1])))
+local check = arg[1] == "check"
+local program = assert(io.read(check and "*a" or tonumber(arg[1])))
 local body = io.read("*a")
 local flags = tonumber(arg[2])
 local raw, join = arg[3] == "1", arg[4] == "1"
@@ -42,6 +43,7 @@ assert(sec.seccomp_load(ctx) == 0)
 local state = lib.jq_init()
 assert(state ~= nil)
 if lib.jq_compile(state,program) ~= 1 then os.exit(2) end
+if check then os.exit(0) end
 local input = lib.jv_parse_sized(body,#body)
 if lib.jv_get_kind(input) == 0 then os.exit(3) end
 lib.jq_start(state,input,0)

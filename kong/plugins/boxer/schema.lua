@@ -27,7 +27,7 @@ local node = {
   },
 }
 
-return {
+local schema = {
   name = "boxer",
   entity_checks = {
     { only_one_of = { "route", "service" } },
@@ -45,7 +45,6 @@ return {
     { route = { type = "foreign", reference = "routes" } },
     { service = { type = "foreign", reference = "services" } },
     { consumer = typedefs.no_consumer },
-    { consumer_group = typedefs.no_consumer_group },
     { protocols = { type = "set", required = true, default = { "http", "https" },
                     elements = { type = "string", one_of = { "http", "https" } } } },
     { config = {
@@ -75,3 +74,10 @@ return {
     } },
   },
 }
+
+-- Kong OSS lacks consumer groups and raises on unknown typedefs.
+if rawget(typedefs, "no_consumer_group") then
+  table.insert(schema.fields, { consumer_group = typedefs.no_consumer_group })
+end
+
+return schema

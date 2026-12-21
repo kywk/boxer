@@ -1,0 +1,141 @@
+_format_version: "3.0"
+routes:
+    - methods:
+        - GET
+      name: customer-overview
+      paths:
+        - ~/customers/[^/]+/overview$
+      plugins:
+        - config:
+            mode: aggregate
+            nodes:
+                - id: customer
+                  inputs:
+                    id: request.path.id
+                  method: GET
+                  path: /customers/{id}
+                  service: customer-api
+                  type: call
+                - id: policies
+                  inputs:
+                    id: request.path.id
+                  method: GET
+                  path: /customers/{id}/policies
+                  service: policy-api
+                  type: call
+                - id: compose
+                  inputs:
+                    expected: request.path.id
+                    customer: customer.body
+                    policies: policies.body
+                  jq: |
+                    if .customer.id == .expected and (.customer.name | type == "string")
+                       and (.policies.items | type == "array")
+                       and all(.policies.items[]; (.id | type == "string") and (.active | type == "boolean"))
+                    then {
+                      id: .customer.id,
+                      name: .customer.name,
+                      activePolicies: [.policies.items[] | select(.active == true) | .id]
+                    } else error("invalid upstream") end
+                  outputMode: single
+                  type: jq
+                - headers:
+                    Content-Type: application/json
+                  id: result
+                  inputs:
+                    body: compose
+                  status: 200
+                  type: response
+            path: /customers/{id}/overview
+            services:
+                customer-api: http://127.0.0.1:9101
+                policy-api: http://127.0.0.1:9102
+                orders: http://127.0.0.1:9103
+                catalog: http://127.0.0.1:9104
+          name: boxer
+      strip_path: false
+services:
+    - name: orders
+      url: http://127.0.0.1:9103
+      retries: 0
+      routes:
+        - methods:
+            - POST
+          name: submit
+          paths:
+            - ~/orders/[^/]+$
+          plugins:
+            - config:
+                maxCalls: 3
+                maxConcurrent: 1
+                method: POST
+                mode: proxy
+                nodes:
+                    - id: result
+                      inputs:
+                        body: receipt
+                      type: response
+                    - id: receipt
+                      inputs:
+                        order: service_response.body
+                        price: price.body
+                        status: price.status
+                        tax: tax.body
+                      jq: '{sku:.order.sku, total:(.price + .tax), status:.status}'
+                      outputMode: single
+                      type: jq
+                    - id: price
+                      inputs:
+                        sku: product
+                      method: GET
+                      path: /prices/{sku}
+                      retry:
+                        backoffMs: 20
+                        exponential: true
+                        jitter: true
+                        maxAttempts: 2
+                        safe: true
+                      service: catalog
+                      timeoutMs: 1000
+                      type: call
+                    - after:
+                        - product
+                      id: tax
+                      inputs:
+                        region: request.path.region
+                      method: GET
+                      path: /tax/{region}
+                      service: catalog
+                      type: call
+                    - id: product
+                      inputs:
+                        reply: service_response.body
+                      jq: .reply.sku
+                      outputMode: single
+                      type: jq
+                    - id: forward
+                      inputs:
+                        body: sanitize
+                      type: service_request
+                    - id: sanitize
+                      inputs:
+                        payload: request.body
+                      jq: '{item:.payload.item}'
+                      outputMode: single
+                      type: jq
+                path: /orders/{region}
+                services:
+                    catalog: http://127.0.0.1:9104
+                    orders: http://127.0.0.1:9103
+                    customer-api: http://127.0.0.1:9101
+                    policy-api: http://127.0.0.1:9102
+                timeoutMs: 3000
+                upstream: orders
+              name: boxer
+          strip_path: false
+    - name: demo-page
+      url: http://127.0.0.1:9105
+      routes:
+        - name: demo-page
+          methods: [GET]
+          paths: ["~/demo$"]

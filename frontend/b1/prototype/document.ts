@@ -18,7 +18,7 @@ const base = ['spec','nodes']
 const position = (id: string) => ['editor','positions',id]
 export type Graph = NonNullable<ReturnType<typeof inspect>['graph']>
 
-export function inspect(source: string) {
+export function inspect(source: string, arrangeMissing = false) {
   try {
     const doc = parseDocument(source)
     const error = doc.errors[0]
@@ -154,7 +154,7 @@ export function inspect(source: string) {
         for (const [id,p] of points) for (const key of ['x','y']) copy.setIn([...position(id),key],p[key as keyof Point])
       })
     }
-    function layout(vertical:boolean) {
+    function arranged(vertical:boolean) {
       const lanes = new Map<number,number>()
       const points = new Map<string,Point>()
       const stride = Math.max(220,...nodes.map(n => 160+Object.keys(n.inputs ?? {}).length*34))
@@ -164,7 +164,15 @@ export function inspect(source: string) {
         lanes.set(level,lane+1)
         points.set(n.id,{x:32+280*(vertical?lane:level),y:32+stride*(vertical?level:lane)})
       }
-      return move(points)
+      return points
+    }
+    const layout = (vertical:boolean) => move(arranged(vertical))
+    // Manager snapshots lack editor metadata. Keep computed positions out of YAML.
+    if (arrangeMissing) {
+      for (const [id,point] of arranged(false)) {
+        const saved = data.editor?.positions?.[id]
+        if (!Number.isFinite(saved?.x) || !Number.isFinite(saved?.y)) positions.set(id,point)
+      }
     }
     function rename(id:string,next:string) {
       if (!validId(next) || ids.has(next)) throw Error('新 ID 必須唯一，以字母或底線開頭')

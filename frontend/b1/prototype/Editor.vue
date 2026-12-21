@@ -22,6 +22,7 @@ const {
 const {
   breakpoint, pinned, retry, showTrace, events, scale, cursor, stale, status, run, resetTrace,
 } = useSimulationTrace(graph, blocked, () => current.value.issue)
+if (host.session) showTrace.value = false
 watch(fileVersion, () => {
   resetSelection()
   resetTrace()
@@ -114,10 +115,12 @@ function play(step: boolean) {
       <button v-for="a in actions" :disabled="a.disabled" :key="a.label" @click="panel?.close();a.run()">{{ a.label }}</button>
     </dialog>
     <nav aria-label="編輯器工具列">
-      <div class="identity">
-        <b :title="graph.name">{{ graph.name }}</b>
-        <small :class="{ bad: saveFailed }">Sandbox · {{ host.writable ? saved : '唯讀 · 無修改權限' }}</small>
-      </div>
+      <slot name="identity" :changed="source !== host.source" :failed="saveFailed">
+        <div class="identity">
+          <b :title="graph.name">{{ graph.name }}</b>
+          <small :class="{ bad: saveFailed }">Sandbox · {{ host.writable ? saved : '唯讀 · 無修改權限' }}</small>
+        </div>
+      </slot>
       <div v-if="local" class="file-actions" role="group" aria-label="本機檔案">
         <input ref="picker" hidden type="file" accept=".yaml,.yml" aria-label="選擇 YAML 檔案" @change="pickFile">
         <button @click="picker?.click()">匯入 YAML</button>
@@ -133,9 +136,10 @@ function play(step: boolean) {
       </div>
       <button @click="lab?.open(true)">jq Playground</button>
       <button @click="lab?.open()">環境與測資</button>
-      <button class="primary" :disabled="blocked" @click="lab?.runSuite()">▶ Run TestSuite</button>
-      <button :disabled="!host.writable" @click="save">儲存草稿</button>
+      <button :class="{ primary: !host.session }" :disabled="blocked" @click="lab?.runSuite()">{{ host.session ? '執行測試' : '▶ Run TestSuite' }}</button>
+      <button v-if="!host.session" :disabled="!host.writable" @click="save">儲存草稿</button>
       <button :disabled="!host.writable || source === initial" @click="cancel">取消變更</button>
+      <slot name="actions" />
     </nav>
     <div class="strip">
       <button @click="showPanel = !showPanel">{{ showPanel ? '收合詳情' : '節點詳情' }}</button>

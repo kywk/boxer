@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/prlimit --as=134217728 --cpu=1 --core=0 -- /usr/local/bin/luajit /opt/kong/plugins/boxer/worker.lua check

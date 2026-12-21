@@ -36,7 +36,7 @@ function back() {
 </script>
 
 <template>
-  <main class="bx" :data-theme="theme === 'auto' ? host.theme ?? (dark ? 'dark' : 'light') : theme">
+  <main class="bx" :class="{ 'kong-editor': inManager }" :data-theme="inManager ? 'light' : theme === 'auto' ? host.theme ?? (dark ? 'dark' : 'light') : theme">
     <Manager v-if="inManager" />
     <template v-else>
     <header>

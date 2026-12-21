@@ -1,0 +1,61 @@
+name: boxer-editor
+x-gateway: &gateway
+  image: boxer-local/kong-editor:3.9.1
+  environment:
+    KONG_DATABASE: postgres
+    KONG_PG_HOST: postgres
+    KONG_PG_PASSWORD: ${POSTGRES_PASSWORD:?}
+    KONG_ADMIN_LISTEN: 127.0.0.1:8001
+    KONG_ADMIN_GUI_LISTEN: 127.0.0.1:8002
+    KONG_ADMIN_GUI_URL: http://127.0.0.1:39102
+    KONG_ADMIN_GUI_API_URL: http://127.0.0.1:39102/api
+    KONG_PROXY_LISTEN: 0.0.0.0:8000
+    KONG_ANONYMOUS_REPORTS: "off"
+    KONG_NGINX_HTTP_INCLUDE: /demo/mock.conf
+    KONG_NGINX_MAIN_ENV: BOXER_AGGREGATE_SERVICES
+    BOXER_AGGREGATE_SERVICES: '{"customer-api":"http://127.0.0.1:9101","policy-api":"http://127.0.0.1:9102","orders":"http://127.0.0.1:9103","catalog":"http://127.0.0.1:9104"}'
+    KONG_NGINX_WORKER_PROCESSES: "2"
+  volumes:
+    - ${PWD}/docker/kong:/demo:ro
+  depends_on:
+    postgres:
+      condition: service_healthy
+services:
+  postgres:
+    image: postgres:16.11-alpine
+    environment:
+      POSTGRES_USER: kong
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - ${PWD}/docker/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "kong"]
+      interval: 3s
+      retries: 20
+  init:
+    <<: *gateway
+    profiles: ["bootstrap"]
+    command: ["sh","-ec","kong migrations bootstrap && kong config db_import /demo/kong.yaml"]
+  kong:
+    <<: *gateway
+    ports:
+      - "127.0.0.1:39100:8000"
+      - "127.0.0.1:39102:8080"
+    healthcheck:
+      test: ["CMD","kong","health"]
+      interval: 5s
+      retries: 10
+  manager:
+    image: boxer-local/kong-editor:3.9.1
+    network_mode: service:kong
+    depends_on:
+      kong:
+        condition: service_healthy
+    environment:
+      EDITOR_PASSWORD: ${EDITOR_PASSWORD:?}
+    entrypoint: ["/usr/local/bin/node","/opt/manager/oss/server.mjs"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(8080,'127.0.0.1').on('connect',()=>process.exit(0))"]
+      interval: 10s
+      timeout: 3s
+      retries: 3

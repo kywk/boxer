@@ -8,10 +8,11 @@ export function accepts(event, peer, origin, instanceId) {
     data?.channel === channel && uuid.test(instanceId) && data.instanceId === instanceId
 }
 
-export function target(url, base) {
+export function target(url, base, oss = false) {
   if (!url.pathname.startsWith(base)) return
   const parts = url.pathname.slice(base.length).replace(/\/$/, '').split('/')
-  if (parts.at(-1) === 'update') parts.pop()
+  if (parts.at(-1) === (oss ? 'edit' : 'update')) parts.pop()
+  if (oss && parts.length !== 3) return
   if (parts.length === 3) parts.unshift('default')
   const [workspace, plugins, name, instanceId] = parts
   if (parts.length !== 4 || plugins !== 'plugins' || name !== 'boxer' ||
@@ -22,13 +23,13 @@ export function target(url, base) {
   return { workspace, instanceId, routeId: routes[0] }
 }
 
-export function endpoint(k, location, context) {
+export function endpoint(k, location, context, oss = false) {
   const port = location.protocol === 'https:' ? k.ADMIN_API_SSL_PORT : k.ADMIN_API_PORT
   const address = k.ADMIN_API_URL || location.hostname + ':' + port
   const api = new URL(/^https?:\/\//.test(address) ? address : location.protocol + '//' + address)
   if (api.protocol !== location.protocol || api.username || api.password || api.search || api.hash)
     throw Error('不支援此 Admin API 位址')
-  api.pathname = api.pathname.replace(/\/$/, '') + '/' + context.workspace + '/plugins/' + context.instanceId
+  api.pathname = api.pathname.replace(/\/$/, '') + (oss ? '' : '/' + context.workspace) + '/plugins/' + context.instanceId
   return api
 }
 

@@ -1,6 +1,7 @@
 import { aggregate, checkNodes, accepts, channel, endpoint, read, save, target } from './protocol.js'
 
 const assets = new URL('.', import.meta.url)
+const oss = new URL(import.meta.url).search === '?oss'
 const base = new URL('../', assets).pathname
 let current
 let dispose
@@ -8,7 +9,7 @@ function sync() {
   if (current === location.href) return
   dispose?.()
   current = location.href
-  const context = target(new URL(current), base)
+  const context = target(new URL(current), base, oss)
   if (!context || window !== top || !window.K_CONFIG) return
   const href = current
   const abort = new AbortController()
@@ -19,15 +20,18 @@ function sync() {
   status.role = 'status'
   const open = document.createElement('button')
   open.type = 'button'
-  open.style.cssText = 'margin-top:8px;background:#075985;color:white;padding:8px 16px;border-radius:6px;cursor:pointer'
+  open.style.cssText = 'margin-top:8px;background:#0044f4;color:white;padding:8px 16px;border:0;border-radius:4px;cursor:pointer'
   panel.append(status, open)
   document.body.append(panel)
   let dialog
   let baseline
   let draft
   let saving = false
-  const api = () => endpoint(window.K_CONFIG, location, context)
-  const authorized = () => window.K_CONFIG.RBAC === 'on'
+  const api = () => endpoint(window.K_CONFIG, location, context, oss)
+  // The OSS lab only trusts its authenticated same-origin writer.
+  const authorized = () => oss
+    ? window.K_CONFIG.ADMIN_API_URL === location.origin + '/api'
+    : window.K_CONFIG.RBAC === 'on'
   const timeout = () => AbortSignal.any([abort.signal, AbortSignal.timeout(15000)])
   function close() {
     if (saving && active()) return
@@ -73,7 +77,7 @@ function sync() {
     modal.oncancel = event => { event.preventDefault(); close() }
     const frame = document.createElement('iframe')
     frame.title = 'Boxer Editor'
-    frame.style.cssText = 'flex:1;border:0;width:100%'
+    frame.style.cssText = 'flex:1;min-height:0;border:0;width:100%'
     const url = new URL('editor/index.html', assets)
     url.searchParams.set('instanceId', context.instanceId)
     frame.src = url.href
@@ -87,6 +91,8 @@ function sync() {
       if (!active() || modal !== dialog || !accepts(event, frame.contentWindow, location.origin, context.instanceId)) return
       if (event.data.type === 'close') close()
       if (event.data.type === 'ready' && !sent) {
+        // Keep a way out if the frame fails to load. Once ready it owns navigation.
+        back.hidden = true
         sent = true
         send('init', {draft:draft?.version === snapshot.version ? draft.text : undefined})
         return

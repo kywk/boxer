@@ -1,0 +1,12 @@
+# From repository root: docker build -f kong/Dockerfile.oss -t boxer-local/kong-oss:3.9.1-0.6.0 kong/plugins
+# Noble's libjq 1.7.1 traps during jq_compile under the Boxer worker's seccomp filter.
+FROM ubuntu:22.04 AS jq
+RUN apt-get update && apt-get install -y --no-install-recommends libjq1 && cp -L /usr/lib/*/libjq.so.1 /libjq.so.1
+FROM kong:3.9.1@sha256:76c14b93e989f7f4418039f7f9789ca32564016211c86ac1a18022f4788e7b9c
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends libonig5 && rm -rf /var/lib/apt/lists/*
+COPY --from=jq /libjq.so.1 /usr/local/kong/lib/libjq.so.1
+COPY boxer/ /opt/kong/plugins/boxer/
+USER kong
+RUN printf '.{}' | /usr/bin/prlimit --as=134217728 --cpu=1 --core=0 -- /usr/local/bin/luajit /opt/kong/plugins/boxer/worker.lua 1 0 0 0 single
+ENV KONG_LUA_PACKAGE_PATH="/opt/?.lua;;" KONG_PLUGINS="bundled,boxer"

@@ -74,13 +74,13 @@ if (parent !== window && instanceId && location.origin !== 'null') {
 </script>
 
 <template>
-  <header>
-    <strong>Boxer · {{ snapshot?.workspace }} / {{ snapshot?.route?.name ?? instanceId }}</strong>
+  <header v-if="!host || preview">
+    <button :disabled="busy" @click="send('close')">← 返回原實例</button>
+    <strong>{{ snapshot?.route?.name ?? instanceId }}</strong>
     <span role="status">{{ note }}</span>
-    <button v-if="host && !preview" @click="compare">預覽差異</button>
+    <span class="fill"></span>
     <button v-if="preview" :disabled="busy" @click="preview=false">繼續編輯</button>
     <button v-if="snapshot" @click="download">匯出{{ host ? ' YAML' : '設定' }}</button>
-    <button v-if="snapshot" :disabled="busy" @click="send('close')">返回原實例</button>
   </header>
   <section v-if="host && preview" class="preview">
     <p>{{ host.id }}</p>
@@ -96,7 +96,20 @@ if (parent !== window && instanceId && location.origin !== 'null') {
     <p v-if="!snapshot.writable">此實例僅支援預覽與匯出草稿。</p>
   </section>
   <div v-if="host" v-show="!preview">
-    <Editor :key="snapshot.version" :host="host" />
+    <Editor :key="snapshot.version" :host="host">
+      <template #identity="{ changed, failed }">
+        <button class="return" @click="send('close')">← 返回原實例</button>
+        <strong class="route-name" :title="snapshot.workspace + ' / ' + host.name">{{ host.name }}</strong>
+        <small v-if="failed" class="bad" role="alert">草稿儲存失敗</small>
+        <small v-else-if="!snapshot.writable">僅可匯出</small>
+        <small v-else-if="changed" role="status">草稿</small>
+        <small v-else-if="snapshot.type === 'saved'" role="status">已儲存</small>
+      </template>
+      <template #actions>
+        <button @click="download">匯出 YAML</button>
+        <button class="primary" @click="compare">預覽差異</button>
+      </template>
+    </Editor>
   </div>
   <pre v-else-if="snapshot">{{ snapshot.config.plan ?? JSON.stringify(snapshot.config,null,2) }}</pre>
 </template>

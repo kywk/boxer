@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boxer · Kong OSS 本機驗收</title>
+<style>
+body{margin:7vh auto;padding:0 5%;max-width:760px;color:#172d38;background:#f6f8f7;font:16px/1.65 system-ui}
+small{letter-spacing:.13em;color:#076858;font-weight:700}h1{margin:.25em 0}h2{font-size:18px;margin:0 0 8px}
+section{padding:22px;background:white;border:1px solid #d7e3df;border-radius:12px;margin:20px 0}
+button,select{font:inherit;border:1px solid #a6bcb5;border-radius:6px;padding:7px 14px;margin:4px 4px 4px 0;background:white}
+button{background:#076858;color:white;cursor:pointer;border-color:#076858}button:disabled{opacity:.6}
+pre{padding:16px;background:#142f38;color:#dcfff6;overflow:auto;border-radius:8px;font:14px/1.65 monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<small>KONG OSS 3.9.1　/　BOXER 0.6.0</small>
+<h1>Boxer API 驗收</h1>
+請求會經過本機 Kong 和 Boxer，後端採用模擬資料。訂單不會寫入資料庫。
+<section><h2>客戶概覽</h2>合併客戶與保單資料，只保留有效保單 P001。<p>
+<button id="customer">查詢 C001</button><pre>GET /customers/C001/overview</pre></section>
+<section><h2>訂單試算</h2>Boxer 會整理請求本文，轉送訂單後再查價、加稅。<p>
+<select aria-label="商品" id="item"><option value="book">書籍 · 100</option><option value="pen">筆 · 20</option></select>
+<select aria-label="地區" id="region"><option>TW</option><option>US</option></select>
+<button id="order">送出訂單</button><pre>POST /orders/TW</pre>模擬稅額為 TW 加 5，US 加 0。</section>
+<script>
+async function send(btn,path,data){
+ const out=btn.closest('section').querySelector('pre'), method=data?'POST':'GET',body=JSON.stringify(data)
+ btn.disabled=true
+ out.textContent=method+' '+path+' '+(body||'')+'\n'
+ const t=performance.now()
+ try{
+ const r=await fetch(path,{method,body,headers:{'Content-Type':'application/json'},cache:'no-store'})
+ out.textContent+='HTTP '+r.status+' · '+Math.round(performance.now()-t)+' ms\n'+JSON.stringify(await r.json(),null,2)
+ }catch(e){out.textContent+=e.message}finally{btn.disabled=false}
+}
+document.querySelector('#customer').onclick=e=>send(e.currentTarget,'/customers/C001/overview')
+document.querySelector('#order').onclick=e=>send(e.currentTarget,'/orders/'+document.querySelector('#region').value,{item:document.querySelector('#item').value})
+</script></html>
