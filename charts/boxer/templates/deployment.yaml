@@ -1,0 +1,193 @@
+{{- include "boxer.validate" . -}}
+{{- $init := eq .Values.installation.mode "init" -}}
+{{- $dbless := eq .Values.config.mode "db-less" -}}
+{{- $dataPlane := and (not $dbless) (eq .Values.config.externalRole "data_plane") -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "boxer.selectorLabels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  selector:
+    matchLabels:
+      {{- include "boxer.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "boxer.selectorLabels" . | nindent 8 }}
+      annotations:
+        boxer/plugin-version: {{ .Values.installation.pluginVersion | quote }}
+        boxer/worker-version: {{ .Values.installation.workerVersion | quote }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.kong.uid }}
+        runAsGroup: {{ .Values.kong.gid }}
+        fsGroup: {{ .Values.kong.gid }}
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $init }}
+      initContainers:
+        - name: install-boxer
+          image: {{ include "boxer.image" .Values.installation.bundleImage | quote }}
+          imagePullPolicy: {{ .Values.installation.bundleImage.pullPolicy }}
+          command: ["/bin/sh", "/boxer-chart/install.sh"]
+          args:
+            - {{ .Values.installation.pluginVersion | quote }}
+            - {{ .Values.installation.workerVersion | quote }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: scripts
+              mountPath: /boxer-chart
+              readOnly: true
+            - name: packages
+              mountPath: /boxer-install
+      {{- end }}
+      containers:
+        - name: kong
+          image: {{ include "boxer.image" .Values.image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/bin/sh", "/boxer-chart/start.sh"]
+          args:
+            - {{ .Values.installation.pluginVersion | quote }}
+            - {{ .Values.installation.workerVersion | quote }}
+            - {{ join ";" .Values.kong.additionalLuaPaths | quote }}
+            - {{ join "," .Values.kong.additionalPlugins | quote }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          ports:
+            - name: proxy
+              containerPort: 8000
+            - name: status
+              containerPort: 8100
+          env:
+            {{- if $init }}
+            - name: KONG_LUA_PACKAGE_PATH
+              value: {{ printf "%s/?.lua;;" (include "boxer.pluginRoot" .) | quote }}
+            - name: BOXER_JQ_WORKER
+              value: {{ printf "%s/boxer-jq-worker" (include "boxer.workerRoot" .) | quote }}
+            {{- end }}
+            - name: KONG_NGINX_MAIN_ENV
+              value: {{ concat (list "BOXER_AGGREGATE_SERVICES" "BOXER_JQ_WORKER") .Values.kong.additionalNginxEnv | uniq | join "; env " | quote }}
+            - name: KONG_DATABASE
+              value: {{ ternary "off" "postgres" (or $dbless $dataPlane) | quote }}
+            - name: KONG_ROLE
+              value: {{ ternary "data_plane" "traditional" $dataPlane | quote }}
+            {{- if $dbless }}
+            - name: KONG_DECLARATIVE_CONFIG
+              value: /boxer-site/kong.yaml
+            {{- end }}
+            - name: KONG_PREFIX
+              value: /kong-prefix
+            - name: KONG_PROXY_LISTEN
+              value: 0.0.0.0:8000
+            - name: KONG_STATUS_LISTEN
+              value: 0.0.0.0:8100
+            - name: KONG_ADMIN_LISTEN
+              value: {{ ternary "off" .Values.kong.adminListen $dataPlane | quote }}
+            - name: KONG_ADMIN_GUI_LISTEN
+              value: "off"
+            - name: KONG_ANONYMOUS_REPORTS
+              value: "off"
+            {{- with .Values.kong.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /status
+              port: status
+            periodSeconds: 2
+            failureThreshold: 90
+          readinessProbe:
+            httpGet:
+              path: /status/ready
+              port: status
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /status
+              port: status
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.kong.resources | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /boxer-chart
+              readOnly: true
+            - name: prefix
+              mountPath: /kong-prefix
+            - name: tmp
+              mountPath: /tmp
+            {{- if $init }}
+            - name: packages
+              mountPath: {{ include "boxer.pluginRoot" . }}
+              subPath: plugins/{{ .Values.installation.pluginVersion }}
+              readOnly: true
+            - name: packages
+              mountPath: {{ include "boxer.workerRoot" . }}
+              subPath: workers/{{ .Values.installation.workerVersion }}
+              readOnly: true
+            {{- end }}
+            {{- if $dbless }}
+            - name: site
+              mountPath: /boxer-site
+              readOnly: true
+            {{- end }}
+            {{- with .Values.kong.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ include "boxer.scriptsName" . }}
+        - name: prefix
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        {{- if $init }}
+        - name: packages
+          emptyDir: {}
+        {{- end }}
+        {{- if $dbless }}
+        - name: site
+          {{- if .Values.config.existingSecret }}
+          secret:
+            secretName: {{ .Values.config.existingSecret | quote }}
+            items:
+              - key: {{ .Values.config.key | quote }}
+                path: kong.yaml
+          {{- else if .Values.config.existingConfigMap }}
+          configMap:
+            name: {{ .Values.config.existingConfigMap | quote }}
+            items:
+              - key: {{ .Values.config.key | quote }}
+                path: kong.yaml
+          {{- else }}
+          configMap:
+            name: {{ include "boxer.siteName" . }}
+          {{- end }}
+        {{- end }}
+        {{- with .Values.kong.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}

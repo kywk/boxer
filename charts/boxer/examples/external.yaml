@@ -1,0 +1,19 @@
+config:
+  mode: external
+  externalRole: traditional
+kong:
+  env:
+    - name: KONG_PG_HOST
+      value: postgres.example.internal
+    - name: KONG_PG_DATABASE
+      value: kong
+    - name: KONG_PG_USER
+      valueFrom:
+        secretKeyRef:
+          name: kong-database
+          key: username
+    - name: KONG_PG_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: kong-database
+          key: password

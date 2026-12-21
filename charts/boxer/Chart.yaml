@@ -1,0 +1,5 @@
+apiVersion: v2
+name: boxer
+description: Boxer Gateway with a prebuilt image or verified read-only packages
+type: application
+version: 0.1.0
