@@ -3,6 +3,7 @@ import sample from '../prototype/example.yaml?raw'
 export interface Host {
   id: string
   name: string
+  directory?: string
   source?: string
   writable: boolean
   session?: { text: string, update: (text: string) => void }

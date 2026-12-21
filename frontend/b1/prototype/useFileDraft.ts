@@ -2,7 +2,7 @@ import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 import { drafts } from '../manager/drafts.ts'
 import type { Host } from '../manager/hosts.ts'
 import { inspect } from './document.ts'
-import { fileDraft, readYaml, restoreFile } from './localFile.ts'
+import { downloadYaml, fileDraft, readYaml, restoreFile } from './localFile.ts'
 import { useHistory } from './useHistory.ts'
 
 export function useFileDraft(host: Host) {
@@ -91,15 +91,11 @@ export function useFileDraft(host: Host) {
     }
   }
   function download() {
-    const a=document.createElement('a')
-    a.href=URL.createObjectURL(new Blob([source.value],{type:'application/yaml'}))
-    a.download=filename.value
-    a.click()
+    downloadYaml(filename.value, source.value)
     if (local) {
       baseline.value = source.value
       save()
     }
-    setTimeout(()=>URL.revokeObjectURL(a.href),1000)
   }
 
   return {

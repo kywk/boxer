@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { drafts } from './manager/drafts.ts'
-import { fileDraft, readYaml, restoreFile } from './prototype/localFile.ts'
+import { fileDraft, readLabFile, readYaml, restoreFile } from './prototype/localFile.ts'
 import { inspect } from './prototype/document.ts'
 import { useHistory } from './prototype/useHistory.ts'
 import { simulate } from './prototype/trace.ts'
@@ -141,8 +144,9 @@ test('Pin 固定首筆 Mock，解除後讀取新值，缺樣本拒絕載入',()=
   assert.throws(()=>fixtures(edited,'missing'))
 })
 
-const wasm = new URL('./public/engine/boxer.wasm',import.meta.url)
-const worker = new URL('./public/engine/worker.js',import.meta.url)
+const assets = new URL(process.env.BOXER_CLI ? './editor/dist/engine/' : './public/engine/', import.meta.url)
+const wasm = new URL('boxer.wasm', assets)
+const worker = new URL('worker.js', assets)
 function execute(request) {
   return new Promise((resolve,reject)=>{
     const thread = new Worker(`
@@ -350,4 +354,37 @@ test('優惠分流 · 由 Kong 還原流程，四個案例只執行命中呼叫'
   const {mocks,request} = fixtures(suite,'guest')
   assert.deepEqual(sampleInputs({tier:'request.path.tier'},mocks,'/offers/{tier}',request.path),{tier:'guest'})
   assert.deepEqual(await execute({op:'simulate',flow,env,suite}),{passed:4})
+})
+
+test('離線 Editor · 同名檔案依專案與部署路徑隔離', () => {
+  const data = new Map()
+  const store = { getItem: k => data.get(k), setItem: (k,v) => data.set(k,v) }
+  const open = (name, directory) => drafts({ id:'local', name, directory, source, writable:true }, store)
+  const saved = fileDraft('flow.yaml', source + '# A', true)
+  open('A', '/one/').save(saved)
+  assert.equal(open('B', '/one/').read(), source)
+  assert.equal(open('A', '/two/').read(), source)
+  assert.equal(open('local').read(), source)
+  assert.equal(open('A', '/one/').read(), saved)
+})
+
+test('離線 Editor · 三檔匯入與 jq 修改後以發行包 WASM 對照 CLI', {
+  skip: !process.env.BOXER_CLI && '指定 BOXER_CLI 並先建置 build:editor',
+}, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'editor-'))
+  t.after(() => rmSync(dir, {recursive:true, force:true}))
+  const edited = source.replace('name: .customer.name', 'name: (.customer.name | ascii_upcase)')
+  const flow = (await readYaml(new File([edited], 'flow.yaml'))).text
+  const environment = await readLabFile(new File([env], 'env.yaml'), 'Environment')
+  const tests = await readLabFile(new File([suite.replace('name: Alice\n', 'name: ALICE\n')], 'tests.yaml'), 'TestSuite')
+  await assert.rejects(readLabFile(new File([env], 'tests.yaml'), 'TestSuite'))
+  const request = { op:'simulate', flow, env:environment.text, suite:tests.text }
+  for (const key of ['flow','env','suite']) writeFileSync(join(dir,key+'.yaml'), request[key])
+  const args = ['flow.yaml','--env','env.yaml','--suite','suite.yaml']
+  const cli = (...argv) => execFileSync(process.env.BOXER_CLI, argv, {cwd:dir, encoding:'utf8'})
+  const reply = await execute({...request, caseName:tests.firstCase})
+  assert.equal(reply.body.name, 'ALICE')
+  assert.deepEqual(reply, JSON.parse(cli('simulate', ...args, '--case', tests.firstCase)))
+  assert.deepEqual(await execute(request), {passed:1})
+  assert.match(cli('test', ...args), /^1 mock cases passed/)
 })

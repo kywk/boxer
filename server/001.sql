@@ -151,3 +151,39 @@ ALTER TABLE composition_exports ADD COLUMN IF NOT EXISTS route_id text;
 ALTER TABLE composition_exports ADD COLUMN IF NOT EXISTS plugin_id text;
 ALTER TABLE composition_exports ADD COLUMN IF NOT EXISTS graph jsonb;
 ALTER TABLE composition_exports ADD COLUMN IF NOT EXISTS destination text;
+
+-- F4 registrations are provisioned by the platform, never inferred from v1
+-- or earlier composition exports. One isolated Admin root per workspace.
+CREATE TABLE IF NOT EXISTS managed_targets (
+    workspace text PRIMARY KEY REFERENCES workspaces, target text NOT NULL,
+    admin_root text UNIQUE NOT NULL, topology text NOT NULL,
+    runtime_version text NOT NULL DEFAULT '', write_proof text NOT NULL DEFAULT '',
+    proof_until timestamptz NOT NULL DEFAULT '-infinity',
+    UNIQUE(workspace,target)
+);
+CREATE TABLE IF NOT EXISTS managed_revisions (
+    workspace text REFERENCES workspaces, flow text, revision text,
+    source_yaml text NOT NULL, actor text NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(workspace,flow,revision)
+);
+CREATE TABLE IF NOT EXISTS managed_bindings (
+    workspace text, flow text, target text NOT NULL, instance uuid NOT NULL, route uuid NOT NULL,
+    current_revision text NOT NULL, environment_version text NOT NULL,
+    policy_version text NOT NULL, suite_yaml text NOT NULL DEFAULT '',
+    approved_artifacts jsonb NOT NULL DEFAULT '[]',
+    PRIMARY KEY(workspace,flow,target), UNIQUE(workspace,target,instance), UNIQUE(workspace,target,route),
+    FOREIGN KEY(workspace,target) REFERENCES managed_targets(workspace,target),
+    FOREIGN KEY(workspace,flow,current_revision) REFERENCES managed_revisions
+);
+CREATE TABLE IF NOT EXISTS managed_drafts (
+    workspace text, flow text, version text NOT NULL, base_revision text NOT NULL,
+    source_yaml text NOT NULL, editor text NOT NULL, PRIMARY KEY(workspace,flow),
+    FOREIGN KEY(workspace,flow,base_revision) REFERENCES managed_revisions
+);
+CREATE TABLE IF NOT EXISTS managed_previews (
+    id text PRIMARY KEY, workspace text NOT NULL, flow text NOT NULL, target text NOT NULL,
+    actor text NOT NULL, evidence jsonb NOT NULL, candidate jsonb NOT NULL,
+    expires_at timestamptz NOT NULL,
+    FOREIGN KEY(workspace,flow,target) REFERENCES managed_bindings
+);

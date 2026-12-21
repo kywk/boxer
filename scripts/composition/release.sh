@@ -15,8 +15,15 @@ Usage:
   release.sh package boxer|boxer-jq OUTPUT_DIR
   release.sh package cli OUTPUT_DIR VERSION
   release.sh package manager-ui OUTPUT_DIR VERSION [UI_PROJECT]
-  release.sh verify ARCHIVE.tar.gz|INSTALLED_DIR
+  release.sh verify ARCHIVE.tar.gz|ARCHIVE.all.rock|INSTALLED_DIR
   release.sh install ARCHIVE.tar.gz INSTALL_PARENT
+  release.sh deploy ARCHIVE INSTALL_PARENT VERSION SOURCE_COMMIT SHA256
+  release.sh preflight INSTALLED_DIR
+  release.sh remove ARCHIVE INSTALL_PARENT VERSION SOURCE_COMMIT SHA256 --confirmed-unused
+
+Boxer package/deploy/preflight/remove and rock verification require boxer.py and Python 3.9+.
+Deploy runs as the Gateway user and prints proposed settings without editing Kong.
+Remove only after protecting routes, disabling Boxer and checking all references.
 
 KONG_EXPECTED_VERSION defaults to 3.10.0.0. GOOS/GOARCH select the CLI platform.
 CLI and UI builds use local dependency caches only. UI_PROJECT defaults to frontend/b1.
@@ -107,7 +114,8 @@ install_bundle() {
   tar -tzf "$archive" > "$stage/members"
   awk -v root="$name" '
     $0 != root && index($0, root "/") != 1 { exit 1 }
-    /(^|\/)\.\.(\/|$)/ { exit 1 }
+    { sub(/\/$/, "") }
+    /(^|\/)\.\.?(\/|$)/ || /\/\// || seen[$0]++ { exit 1 }
     END { if (NR == 0) exit 1 }
   ' "$stage/members" || fail 'Unexpected archive member path'
   tar -tvzf "$archive" > "$stage/types"
@@ -285,6 +293,21 @@ package_bundle() {
   done
   stage=$(mktemp -d "$output/.package-XXXXXX")
   payload="$stage/$name"
+  if [ "$component" = boxer ]; then
+    # Freeze plugin inputs, excluding untracked and ignored checkout files.
+    commit=$(git -C "$repo" rev-parse HEAD)
+    [ -z "$(git -C "$repo" status --porcelain -- kong/plugins/boxer kong/README.md)" ] ||
+      fail "Commit Boxer source changes before packaging"
+    mkdir "$stage/source"
+    git -C "$repo" archive "$commit" kong/plugins/boxer kong/README.md > "$stage/source.tar"
+    tar -xf "$stage/source.tar" -C "$stage/source"
+    repo="$stage/source"
+    rock=kong-plugin-boxer-$version-1
+    for suffix in rockspec all.rock rockspec.sha256 all.rock.sha256; do
+      [ ! -e "$output/$rock.$suffix" ] && [ ! -L "$output/$rock.$suffix" ] ||
+        fail "Already exists: $output/$rock.$suffix"
+    done
+  fi
   mkdir "$payload"
   printf '%s\n' "$component" > "$payload/COMPONENT"
   printf '%s\n' "$version" > "$payload/VERSION"
@@ -296,6 +319,9 @@ package_bundle() {
   for notice in LICENSE LICENSE.txt LICENSE.md NOTICE NOTICE.txt NOTICE.md COPYING; do
     if [ -f "$repo/$notice" ]; then cp "$repo/$notice" "$payload/"; fi
   done
+  if [ "$component" = boxer ]; then
+    python3 "$script_dir/boxer.py" inventory "$payload" "$commit"
+  fi
   tree_sums "$payload" > "$payload/SHA256SUMS"
   (
     cd "$stage"
@@ -303,6 +329,11 @@ package_bundle() {
     tar --no-xattrs --no-acls -czf "$archive" "$name"
     sha256 "$archive" > "$archive.sha256"
   )
+  if [ "$component" = boxer ]; then
+    python3 "$script_dir/boxer.py" rock "$payload"
+    mv "$stage/$rock".* "$output/"
+    cat "$output/$rock".*.sha256
+  fi
   publishing="$output/$archive"
   mv "$stage/$archive.sha256" "$publishing.sha256"
   mv "$stage/$archive" "$publishing"
@@ -316,7 +347,9 @@ command=$1
 shift
 case "$command" in
   package) [ "$#" -ge 2 ] || usage; package_bundle "$@" ;;
+  deploy|remove|preflight) exec python3 "$(dirname "$0")/boxer.py" "$command" "$@" ;;
   verify)
+    case "${1:-}" in *.rock) exec python3 "$(dirname "$0")/boxer.py" verify "$@" ;; esac
     [ "$#" -eq 1 ] || usage
     if [ -d "$1" ]; then verify_tree "$1"; else verify_archive "$1"; fi
     ;;

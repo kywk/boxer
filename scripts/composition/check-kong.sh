@@ -25,6 +25,10 @@ printf 'Gateway: %s\nPlatform: %s %s\n' "$actual" "$(uname -s)" "$(uname -m)"
 worker="$plugin_dir/worker.lua"
 [ -r "$worker" ] && [ -s "$worker" ] || fail "Missing $plugin worker.lua"
 [ "$(uname -s)" = Linux ] || fail 'The jq worker requires Linux'
+case "$(uname -m)" in
+  aarch64|arm64|x86_64) ;;
+  *) fail 'Unsupported Linux architecture' ;;
+esac
 [ -x /usr/bin/prlimit ] || fail 'Missing /usr/bin/prlimit'
 /usr/bin/prlimit --version
 [ -x /usr/local/bin/luajit ] || fail 'Missing /usr/local/bin/luajit'
@@ -38,7 +42,7 @@ elif command -v shasum >/dev/null 2>&1; then
   shasum -a 256 "$libjq"
 fi
 
-resty -I "$root" "$root/check-kong.lua" "$root" "$plugin" "$version"
+resty -I "$root" "$root/check-kong.lua" "$root" "$plugin" "$version" "${KONG_LUA_PACKAGE_PATH:-}"
 
 # Exercise each plugin's own worker with the handler's limits and arguments.
 set -- 0 0 0

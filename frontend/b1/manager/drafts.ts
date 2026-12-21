@@ -1,7 +1,9 @@
 import type { Host } from './hosts'
 
 export function drafts(host: Host, store: Pick<Storage, 'getItem' | 'setItem'> | undefined = undefined) {
-  const key = 'boxer:b1:' + host.id
+  const key = host.id === 'local' && host.directory !== undefined
+    ? 'boxer:editor:v1:' + JSON.stringify([host.directory, host.name])
+    : 'boxer:b1:' + host.id
   return {
     read() {
       if (!host.writable) return host.source

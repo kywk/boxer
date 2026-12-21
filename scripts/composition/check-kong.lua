@@ -2,7 +2,33 @@
 local root, name, version = arg[1], arg[2], arg[3]
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
 
+if name == "boxer" then
+  local paths = package.path .. ";" .. (arg[4] or "")
+  for line in io.lines(root .. "/SHA256SUMS") do
+    local file = line:match("  %./(kong/plugins/boxer/.*%.lua)$")
+    if file then
+      local stem = file:sub(1, -5)
+      local module = stem:gsub("/", ".")
+      assert(not package.loaded[module] and not package.preload[module], "shadow: " .. module)
+      for pattern in paths:gmatch("[^;]+") do
+        local candidate = pattern:gsub("%?", stem)
+        if candidate ~= root .. "/" .. file then
+          local handle = io.open(candidate, "r")
+          if handle then
+            handle:close()
+            error("shadow: " .. candidate)
+          end
+        end
+      end
+    end
+  end
+end
+
 local handler = require("kong.plugins." .. name .. ".handler")
+if name == "boxer" then
+  assert(debug.getinfo(handler.access, "S").source == "@" .. root .. "/kong/plugins/boxer/handler.lua",
+         "shadow: unexpected handler source")
+end
 assert(handler.VERSION == version, "plugin handler VERSION differs from package VERSION")
 -- Kong initializes edition-specific schema dependencies during startup.
 assert(loadfile(root .. "/kong/plugins/" .. name .. "/schema.lua"))

@@ -40,3 +40,11 @@
 4. 探測失敗且設定仍符合候選版本時，首發回到 `ISOLATED`，可重新預覽相同設定後再啟用。更新則還原先前設定並讀回，記為 `COMPENSATED`。若結果為 `UNKNOWN` 或程序中斷停在 `APPLYING`，後續受管發布會遭拒，須人工核對資料庫、路由、外掛及各節點，避免盲目重送。
 
 合成驗證使用 `BOXER_LAB_PG=postgres:16.11-alpine` 的一次性 PostgreSQL，以及 `TestManagement/managed` 建立的本機 HTTP 測試伺服器。此案例未驗證實體 Kong 拓撲。
+
+## F4-02 受管實例與預覽
+
+- 平台先登錄 `managed_targets`、`managed_revisions`、`managed_bindings`。沿用 `workspaceAdmin`，每工作區一個目標，`admin_root` 必須與後端解析結果完全相同。實例及專屬 Route 由平台核實，版本採新增保存。未登錄的實例回 404。
+- 僅在平台已查證 Traditional 原子更新或具失效隔離的單一入口時，設定 `topology=traditional`、`runtime_version`、`write_proof=atomic` 或 `fenced` 與有限的 `proof_until`。證據失效立即撤銷。含 jq 的產物須先通過目標 jq 及資料揭露審查，再將完整 `artifactHash` 放入 `approved_artifacts` 字串陣列。政策或執行版本變更時同步清除舊核准。必要 Mock 測試由平台提供 `suite_yaml`，環境名稱為 `catalog`。
+- Cookie 用戶從 v2 GET 取得 `X-CSRF-Token`，寫入時帶同源 Origin 與該標頭。實例回應提供 `baseRevision`、`baseline`、`environmentVersion`。草稿首次 PUT 帶 `If-None-Match: *`，後續帶草稿的強 ETag。
+- F4-03 在發布交易及實際套用前呼叫 `s.recheckPreview(tx,r,id)`，傳入原發布者與工作區、流程。成功才可使用回傳的候選設定。預覽最長五分鐘，仍須另外確認同一份差異、實作冪等、排他與稽核。受管流程目前封閉舊部署入口。
+- `TestManagedControl` 使用隔離的 `BOXER_TEST_DATABASE_URL` 與本機模擬 Admin API，測試環境不設定 `BOXER_KONG_WORKSPACES`。

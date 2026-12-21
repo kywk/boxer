@@ -220,3 +220,16 @@ func (a admin) adopted(ctx context.Context, in Input, pid string) (plugin, error
 	}
 	return plugin{}, ErrDrift
 }
+
+// ReadBound fetches only platform-registered IDs from the pinned Admin root.
+func ReadBound(ctx context.Context, workspace, root, instance, routeID string) (plugin, routeData map[string]any, err error) {
+	a, err := workspaceAdmin(workspace)
+	if err != nil || a.root != root {
+		return nil, nil, errAdmin
+	}
+	if err = a.call(ctx, "GET", "/plugins/"+instance, nil, &plugin); err != nil {
+		return
+	}
+	err = a.call(ctx, "GET", "/routes/"+routeID, nil, &routeData)
+	return
+}
