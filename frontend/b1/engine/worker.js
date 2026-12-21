@@ -6,7 +6,10 @@ self.onmessage = async ({ data }) => {
     self.boxerRequest = JSON.stringify(data.request)
     const { instance } = await WebAssembly.instantiate(data.wasm, go.importObject)
     await go.run(instance)
-    if (self.boxerError) throw new Error(self.boxerError)
+    if (self.boxerError) {
+      const calls = self.boxerCalls === undefined ? undefined : JSON.parse(self.boxerCalls)
+      return self.postMessage({ error: self.boxerError, calls })
+    }
     if (self.boxerResult === undefined) throw new Error('Go engine exited without a result')
     self.postMessage({ value: JSON.parse(self.boxerResult) })
   } catch (error) {

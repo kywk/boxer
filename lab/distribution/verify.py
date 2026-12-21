@@ -27,7 +27,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 WORKSPACE = Path.home().resolve() / "workspace"
-QA = WORKSPACE / "tests/boxer/dist-waves/qa"
+QA = WORKSPACE / "tests/boxer/dist-waves/receipts"
 FIXTURES = json.loads((HERE / "cases.json").read_text())
 MARKER = FIXTURES["marker"]
 PORTS = FIXTURES["services"]
@@ -404,14 +404,14 @@ sh /qa-plugin/check-kong.sh /qa-plugin"""
         tree.chmod(0o777)
         mounts = self.directories("rock-luarocks") + [(incoming, "/qa-input", True), (tree, "/qa-tree", False)]
         result = self.execute("rock-luarocks", image, mounts,
-                              "command -v luarocks || exit 69\n"
+                              "export HOME=/tmp\ncommand -v luarocks || exit 69\n"
                               + "command -v unzip || exit 70\n"
                               + "luarocks --lua-version=5.1 --tree=/qa-tree install --deps-mode=none "
                               + shlex.quote("/qa-input/" + rock.name))
         if result.returncode == 69:
-            raise Blocked("Kong image lacks LuaRocks")
+            raise Blocked("installer image lacks LuaRocks")
         if result.returncode == 70 or "'unzip -n' program not found" in result.stderr:
-            raise Blocked("Kong image lacks unzip required by LuaRocks")
+            raise Blocked("installer image lacks unzip required by LuaRocks")
         require(result.returncode == 0, "offline LuaRocks installation failed")
         plugin = tree / "share/lua/5.1"
         # The F1 binary rock contains the matching bundle metadata under doc/.
@@ -484,7 +484,9 @@ class Fixtures:
             write_json(filename, suite(flow, cases))
             self.suites[label] = filename
             positives = [c for c in cases if "error" not in c]
-            if positives:
+            if positives == cases:
+                self.positive[label] = filename
+            elif positives:
                 path = self.dir / (label + "-positive.json")
                 write_json(path, suite(flow, positives))
                 self.positive[label] = path
@@ -650,10 +652,15 @@ def simulate_editor(run, engine, fixtures):
     for name, case in fixtures.cases.items():
         value = actual.get(name, {})
         if "error" in case:
-            ok = case["error"]["simulation"] in value.get("error", "")
-            # The existing WASM API exposes a diagnostic but no receipt trace on an error.
-            run.row("editor." + name, "BLOCKED" if ok else "FAIL", actual=value,
-                    reason="WASM error observed; per-call receipts unavailable" if ok else "unexpected diagnostic")
+            trace = value.get("trace")
+            expected = [{"node": node, "attempt": attempt, "index": -1}
+                        for node, call in case["expect"]["calls"].items()
+                        for attempt in range(1, call["count"] + 1)]
+            cli = run.report["rows"].get("cli." + name, {}).get("actual", {})
+            ok = (case["error"]["simulation"] in value.get("error", "")
+                  and trace == expected == cli.get("trace") and MARKER not in json.dumps(value))
+            run.row("editor." + name, "PASS" if ok else "FAIL", actual=value,
+                    expectedTrace=expected, expectedError=case["error"]["simulation"])
         else:
             ok = bool(value.get("reply") and response_matches(value["reply"], case["expect"]["response"])
                       and run.report["rows"]["editor.suite." + case["flow"]]["status"] == "PASS")
@@ -701,7 +708,7 @@ def static_capabilities(run, boxer, fixtures, engine):
         run.row("capability.invalid-jq.editor", "PASS" if "error" in value else "FAIL", actual=value)
 
 
-def verify_live(run, target, case, actual, row_name):
+def verify_live(run, case, actual, row_name):
     response = actual["response"]
     raw = response["body"]
     try:
@@ -721,10 +728,14 @@ def verify_live(run, target, case, actual, row_name):
     if MARKER in json.dumps(actual):
         issues.append("synthetic marker leaked")
     if "error" in case:
-        expected = case["error"][target]
-        ok = (response["status"] == expected["status"] and
-              (isinstance(body, dict) and body.get("code") == expected["code"] if target == "kong"
-               else body == expected["body"]))
+        # Each runtime generates its own request ID. Validate it separately.
+        actual["errorBody"] = ({k: v for k, v in body.items() if k != "requestId"}
+                               if isinstance(body, dict) else raw)
+        expected = case["error"]["http"]
+        ok = (isinstance(body, dict) and isinstance(body.get("requestId"), str) and body["requestId"]
+              and response_matches({**response, "body": body}, {
+                  "status": expected["status"], "headers": {"Content-Type": "application/json"},
+                  "body": {"code": expected["code"], "requestId": body["requestId"]}}))
     else:
         expected = case["expect"]["response"]
         ok = response_matches({**response, "body": body}, expected)
@@ -874,7 +885,7 @@ def run_go(run, boxer, fixtures):
                     actual = {"status": response.status, "headers": dict(response.getheaders()), "body": response.read().decode()}
                 finally:
                     conn.close()
-                verify_live(run, "go", case, {"response": actual, "receipts": mocks.receipt()}, "go." + name)
+                verify_live(run, case, {"response": actual, "receipts": mocks.receipt()}, "go." + name)
 
 
 def worker_settings(worker):
@@ -938,7 +949,7 @@ resty /qa/probe.lua """ + shlex.quote(phase)
             run.row(f"{label}.{value['phase']}.inventory", "PASS" if ok else "FAIL", actual=value)
         elif item["kind"] == "case":
             name = value["caseId"]
-            verify_live(run, "kong", fixtures.live[name], value, f"{label}.{value['phase']}.{name}")
+            verify_live(run, fixtures.live[name], value, f"{label}.{value['phase']}.{name}")
         elif item["kind"] == "invalid-jq":
             run.row(f"{label}.invalid-jq", "PASS" if value["status"] == 400 else "FAIL", actual=value)
         elif item["kind"] == "detach":
@@ -1046,7 +1057,8 @@ def execute(run, args):
                             run.row("tar.supplemented-preflight", "PASS" if ready else "BLOCKED",
                                     exit=trial.returncode, actual=trial.stdout + trial.stderr)
             if args.rock and ready:
-                rock = run.attempt("rock.integrity", lambda: docker.install_rock(args.rock, image, tar))
+                rock = run.attempt("rock.integrity", lambda: docker.install_rock(
+                    args.rock, docker.image(args.rock_installer) if args.rock_installer else image, tar))
                 if rock:
                     result = run.attempt("rock.preflight", lambda: docker.preflight("rock-preflight", image, rock, native, worker))
                     if result:
@@ -1086,12 +1098,8 @@ def execute(run, args):
                     if kong and go:
                         kstatus = kong["actual"]["response"]["status"]
                         gstatus = go["actual"]["response"]["status"]
-                        # Keep observed error surfaces explicit. A 500/502 difference
-                        # is a parity failure even if each target meets its legacy baseline.
-                        if kstatus != gstatus:
-                            run.row("parity." + name, "FAIL", kongStatus=kstatus, goStatus=gstatus)
-                        elif "error" in case:
-                            run.row("parity." + name, "BLOCKED", reason="Go/WASM error detail or receipts unavailable",
+                        if kstatus != gstatus or kong["actual"].get("errorBody") != go["actual"].get("errorBody"):
+                            run.row("parity." + name, "FAIL", reason="HTTP status or error contract differs",
                                     kongStatus=kstatus, goStatus=gstatus)
                         else:
                             related = [kong, go, run.report["rows"].get("cli." + name),
@@ -1116,6 +1124,7 @@ def main():
     parser.add_argument("--tar", required=True, type=Path, help="existing tar.gz and .sha256 sidecar")
     parser.add_argument("--rock", type=Path, help="optional matching .rock and .sha256 sidecar")
     parser.add_argument("--image", default="kong:3.9.1", help="locally cached Kong base")
+    parser.add_argument("--rock-installer", help="cached LuaRocks/unzip image for installation only")
     parser.add_argument("--context", help="local Docker context")
     parser.add_argument("--native-libs-from", help="optional cached native dependency donor (legacy tar only)")
     parser.add_argument("--modules-from", type=Path, help="read-only Go module proxy source (cache/download)")

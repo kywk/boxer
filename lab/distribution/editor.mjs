@@ -33,6 +33,6 @@ for (const job of JSON.parse(readFileSync(jobsFile, 'utf8'))) {
     const reply = await simulate(...[job.flow, job.env, job.suite].map(p => readFileSync(p, 'utf8')), job.caseName)
     console.log(JSON.stringify({ id: job.id, reply }))
   } catch (error) {
-    console.log(JSON.stringify({ id: job.id, error: String(error.message || error) }))
+    console.log(JSON.stringify({ id: job.id, error: String(error.message || error), trace: error.calls }))
   }
 }

@@ -1,5 +1,44 @@
 # F1-03／F7-01 驗收基準
 
+## OSS 3.9.1 最終驗收
+
+2026-12-21，**V03 PASS，V12 PASS，101/101 通過，退出碼 0**。
+外掛 tar／rock 從 HEAD `8aeeb838321b84c666aa8abcb48212a813e9fcf6` 重建。
+Go 產生器、Editor 與 QA 使用本 worktree 的未提交變更。
+原生 `kong:3.9.1` 內建 LuaRocks 與 unzip，兩種格式均搭配 Linux arm64 worker 0.1.0-dev 驗證。
+
+六個正例與三個錯誤案例均通過。Go 與 Kong 共用相同 HTTP 預期，逐案檢查 JSON
+Content-Type、非空 requestId、完整欄位與錯誤碼。上游失敗為 502 `BOXER_UPSTREAM`，
+逾時為 504 `BOXER_TIMEOUT`，超額為 500 `BOXER_LIMIT_EXCEEDED`。
+前兩項取代生成服務原有的純文字回應，既有服務須重新產生及建置。
+`TestGeneratedProxyFollowup` 與 `TestGeneratedCacheLogRecovery` 均通過。
+
+`~/workspace/tests/boxer/dist-waves/receipts/` 下保留 `oss-8aeeb83/` 與
+`runs/20261221T090711Z-bfd6de16/`，各有 `KEEP.md`。後者含 `result.json`、
+`gogen-regression.log`、`qa-changes.patch`。8 個容器、bind 暫存與測試快取已清理。
+
+## Enterprise 3.10 修正前交叉證據
+
+2026-12-21 在 `dist/receipts` 從 `8aeeb838321b84c666aa8abcb48212a813e9fcf6`
+封裝 Boxer 0.6.0，搭配本次未提交的 QA 與 Editor 轉接，完整執行一次。
+**V03 PASS，V12 FAIL**。101 項檢查中 99 項通過，2 項失敗，程序退出碼 1。
+
+- 使用 `kong:3.9.1` 的 LuaRocks 離線安裝 rock。tar 與 rock 均在原生
+  `kong/kong-gateway:3.10.0.0` 搭配 Linux arm64 worker 0.1.0-dev
+  通過預檢、流量、非法 jq 拒絕、解除引用與移除驗證。
+- 六個正例與 call-limit 通過四目標比對。超額時 Kong／Go 均回傳
+  500 `BOXER_LIMIT_EXCEEDED`，CLI／WASM 均為 `CALL_LIMIT`，只送出首次呼叫。
+- upstream-failure 與 timeout 的狀態分別同為 502、504，CLI／WASM 呼叫紀錄一致。
+  Kong 回傳 `BOXER_UPSTREAM`、`BOXER_TIMEOUT` 與 requestId，生成的 Go 服務
+  仍回傳純文字 `flow failed`。差異位於 `contracts/composition/gogen/runtime.go.tmpl`，
+  後續已修正，修正後僅重跑 OSS 矩陣。
+
+工件與證據位於 `~/workspace/tests/boxer/dist-waves/receipts/` 的 `gateway/`
+與 `runs/20261221T090405Z-6090d041/`，各有 `KEEP.md`。8 個驗收容器、bind
+暫存與 scratch 已清理。以下保留先前版本紀錄。
+
+## 歷史基準
+
 2026-12-21，來源 `03c6026f1e816b21f44a4e3a6ca1390f2545b54c`，QA worktree
 `dist/qa`。**V03、V12 均有可重現的不符，判定 FAIL。** 本輪已交付可重跑入口，
 供整合候選修正後沿用。
