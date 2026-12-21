@@ -97,10 +97,10 @@ local function run(program,body,deadline,mode)
     if not approved(path) then return nil,"path" end
     argv = {path,"--protocol","1","--mode",mode,"--program-bytes",tostring(#program)}
   else
-    if mode=="check" then return nil,"environment" end
+    local input = mode=="check" and "check" or tostring(#program)
     argv = {
       "/usr/bin/prlimit", "--as=134217728", "--cpu=1", "--core=0", "--",
-      "/usr/local/bin/luajit", worker, tostring(#program), "0", "0", "0", mode,
+      "/usr/local/bin/luajit", worker, input, "0", "0", "0", mode,
     }
   end
   if now()>=deadline then return nil,"timeout" end
@@ -151,4 +151,21 @@ local function execute(program, body, mode, deadline)
   if now()>=deadline then return nil,"timeout" end
   return result,category
 end
-return { safe=safe, execute=execute }
+-- Only configuration validation calls this. Never spawn during init or
+-- recompile the whole graph on the request execution path.
+local function check(nodes)
+  local phase = ngx.get_phase()
+  if phase ~= "content" and phase ~= "timer" then return nil, "unsupported phase" end
+  local seen, deadline = {}, now()+1
+  for _,node in ipairs(nodes) do
+    local program = node.jq
+    if program and not seen[program] then
+      local ok, err = execute(program, "", "check", deadline)
+      if not ok then return nil, "boxer jq check failed: " .. err end
+      seen[program] = true
+    end
+  end
+  return true
+end
+
+return { safe=safe, execute=execute, check=check }

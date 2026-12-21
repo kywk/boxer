@@ -47,7 +47,24 @@ local function run(mode) return jq.execute('"台"',"null",mode or "single",clock
 assert(run()=="1" and data=='"台"null')
 assert(table.concat(argv," ")==worker.." --protocol 1 --mode single --program-bytes 5")
 output=""
-assert(jq.execute(".","","check",1) and data==".")
+local phase = "init"
+ngx.get_phase = function() return phase end
+package.loaded["kong.db.schema.typedefs"] = {}
+package.loaded["kong.plugins.boxer.aggregate"] = {validate=function(plan) return plan end}
+local schema = require "kong.plugins.boxer.schema"
+local validate
+for _,field in ipairs(schema.fields) do
+  if field.config then validate = field.config.entity_checks[1].custom_entity_check.fn end
+end
+local plan = {targets={}, nodes={{type="branch",jq="."},{type="switch",jq="."}}}
+local start = spawns
+assert(validate(plan) and spawns==start)
+phase="content"
+assert(validate(plan) and spawns==start+1 and data=="." and argv[5]=="check")
+code=2
+local valid,why = validate(plan)
+assert(valid==false and why=="boxer jq check failed: compile")
+code=0
 assert(run("array")=="[]" and not run("first"))
 output="1\n2\n"
 assert(run("array")=="[1,2]" and not run("single") and not run("first"))
@@ -81,4 +98,6 @@ block=false
 assert(run()=="1")
 path=nil
 assert(run()=="1" and argv[1]=="/usr/bin/prlimit" and argv[7]:match("/worker.lua$") and argv[12]=="single")
+output=""
+assert(validate(plan) and argv[1]=="/usr/bin/prlimit" and argv[8]=="check")
 print("jq worker unit checks passed")
