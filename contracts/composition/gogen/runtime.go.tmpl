@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -150,7 +152,15 @@ func registerFlow(mux *http.ServeMux, cfg Config, spec composition.Flow, service
 		if err != nil {
 			status := 502
 			var failure *composition.Failure
-			if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &failure) && failure.Code == "TIMEOUT" {
+			if errors.As(err, &failure) && failure.Code == "CALL_LIMIT" {
+				var id [16]byte
+				rand.Read(id[:])
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				json.NewEncoder(w).Encode(map[string]string{"code": "BOXER_LIMIT_EXCEEDED", "requestId": hex.EncodeToString(id[:])})
+				return
+			}
+			if errors.Is(err, context.DeadlineExceeded) || failure != nil && failure.Code == "TIMEOUT" {
 				status = 504
 			}
 			http.Error(w, "flow failed", status)

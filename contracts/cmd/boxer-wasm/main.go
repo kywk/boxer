@@ -61,7 +61,13 @@ func execute(r request) (any, error) {
 	}
 	for _, c := range s.Spec.Cases {
 		if c.Name == r.CaseName {
-			reply, err := composition.Simulate(f, e, c)
+			reply, calls, err := composition.SimulateWithTrace(f, e, c)
+			// A separate JSON string keeps boxerError and boxerResult compatible.
+			data, marshalErr := json.Marshal(calls)
+			if marshalErr != nil {
+				return nil, marshalErr
+			}
+			js.Global().Set("boxerCalls", string(data))
 			if err != nil {
 				return nil, err
 			}

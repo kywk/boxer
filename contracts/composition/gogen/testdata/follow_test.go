@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -49,6 +50,24 @@ func TestFollow(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	if hits != 3 || w.Code != 201 || w.Header().Get("Set-Cookie") != "" || w.Body.String() != `{"ok":true}` {
+		t.Fatalf("hits=%d response=%d %s", hits, w.Code, w.Body)
+	}
+}
+
+func TestCallLimit(t *testing.T) {
+	hits := 0
+	handler, err := api.NewBudget(api.Config{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		hits++
+		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(`{"secret":"private"}`))}, nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest("GET", "/budget", nil))
+	var body map[string]string
+	if hits != 1 || w.Code != 500 || w.Header().Get("Content-Type") != "application/json" ||
+		json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body) != 2 || body["code"] != "BOXER_LIMIT_EXCEEDED" || body["requestId"] == "" {
 		t.Fatalf("hits=%d response=%d %s", hits, w.Code, w.Body)
 	}
 }
