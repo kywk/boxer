@@ -4,7 +4,9 @@
 
 本頁整理產品決策與驗收目標。查閱[系統規格](composition/spec-design.md)、[批次計畫](composition/implementation-plan.md)、[共同驗收](composition/validation.md)及[交付追蹤](composition/delivery.md)可確認各階段範圍。[舊版交付紀錄](delivery.md)僅涵蓋 D0–D6。
 
-B7 後續工程請從[穩定化規格與開工入口](composition/stabilization/spec-design.md)開始。參見[目標能力決策](adr/0022-target-capabilities.md)與[R0–R4 進度](composition/stabilization/delivery.md)。
+獨立發行工程請從[F0–F8 規格與開工入口](composition/distribution/spec-design.md)開始。參見[架構流程圖](composition/distribution/architecture.md)、[實作計畫](composition/distribution/implementation-plan.md)、[任務分工](composition/distribution/tasks.md)與[驗收矩陣](composition/distribution/validation.md)。
+
+B7 後續的[穩定化規格](composition/stabilization/spec-design.md)、[目標能力決策](adr/0022-target-capabilities.md)與[R0–R4 進度](composition/stabilization/delivery.md)保留為既有基準。
 
 主要使用者為後端開發與系統整合人員，平台人員負責安裝與治理。以 Datakit 操作方式及核心功能為參考，採用 Boxer 自有格式，首版不要求讀取 Datakit YAML。範圍限定為一次同步 HTTP 請求，不含排程與持久化工作流。
 
@@ -31,9 +33,9 @@ B7 後續工程請從[穩定化規格與開工入口](composition/stabilization/
 | 部署 | Traditional、Hybrid、DB-less，依各版本及授權可用組合驗證 |
 | 版本 | 優先評估 3.10、3.11、3.13 或更新可用版本，依實測決定最低版本 |
 
-## Manager 整合優先
+## 獨立編輯與 Manager 整合
 
-前端選型以能在 Kong Manager 內完成編輯與儲存為第一優先。先驗證目標版 [PluginForm](https://github.com/Kong/kong-manager/blob/main/src/pages/plugins/Form.vue) 的整合點，再決定是否沿用 Vue Flow 等元件。必要時可提供整合版 Manager 建置，保留標準 Manager 的一般設定途徑。OSS 與 Enterprise 分別驗證。
+依 [ADR 0023](adr/0023-independent-kong-distribution.md)，外掛與 Editor 均可獨立交付。選配的 Manager 整合沿用同一編輯器，須驗證指定實例的開啟、授權、儲存能力與返回行為。OSS 與 Enterprise 按 GUI 建置分別驗證。
 
 ## 編輯體驗
 
