@@ -1,0 +1,25 @@
+apiVersion: boxer/v1
+kind: Composition
+metadata: {name: offer-selection}
+spec:
+  endpoint: {method: GET, path: '/offers/{tier}'}
+  mode: aggregate
+  nodes:
+    - {id: vip, type: call, service: catalog, method: GET, path: /discount/vip}
+    - {id: business, type: call, service: catalog, method: GET, path: /discount/business}
+    - {id: member, type: call, service: catalog, method: GET, path: /discount/member}
+    - {id: standard, type: call, service: catalog, method: GET, path: /discount/standard}
+    - id: byTier
+      type: switch
+      inputs: {tier: request.path.tier}
+      jq: .tier
+      cases: {business: business.body, member: member.body}
+      else: standard.body
+    - id: isVip
+      type: branch
+      inputs: {tier: request.path.tier}
+      jq: '.tier == "vip"'
+      then: vip.body
+      else: byTier
+    - {id: combine, type: merge, mode: named, inputs: {tier: request.path.tier, offer: isVip}}
+    - {id: result, type: response, status: 200, inputs: {body: combine}, headers: {Content-Type: application/json}}

@@ -1,0 +1,75 @@
+{
+  "marker": "BOXER_DIST_QA_SYNTHETIC_SECRET",
+  "services": {"customer-api": 9101, "policy-api": 9102, "orders": 9103, "catalog": 9104, "fault-api": 9105, "original": 9106},
+  "flows": {
+    "overview": "docs/composition/examples/composition.yaml",
+    "order": "lab/distribution/order.yaml",
+    "offers": "lab/distribution/offers.yaml",
+    "fault": "lab/distribution/fault.yaml",
+    "budget": "lab/distribution/budget.yaml"
+  },
+  "cases": [
+    {
+      "flow": "fault", "name": "upstream-failure",
+      "request": {"method": "GET", "path": "/faults/upstream"},
+      "mocks": {"probe": [{"status": 503, "body": {"secret": "BOXER_DIST_QA_SYNTHETIC_SECRET"}}]},
+      "expect": {"calls": {"probe": {"count": 1, "method": "GET", "path": "/faults/upstream"}}},
+      "error": {"simulation": "HTTP_STATUS", "kong": {"status": 502, "code": "BOXER_UPSTREAM"}, "go": {"status": 502, "body": "flow failed\n"}}
+    },
+    {
+      "flow": "fault", "name": "timeout",
+      "request": {"method": "GET", "path": "/faults/timeout"},
+      "mocks": {"probe": [{"status": 200, "delayMs": 1200, "body": {"secret": "BOXER_DIST_QA_SYNTHETIC_SECRET"}}]},
+      "expect": {"calls": {"probe": {"count": 1, "method": "GET", "path": "/faults/timeout"}}},
+      "error": {"simulation": "context deadline exceeded", "kong": {"status": 504, "code": "BOXER_TIMEOUT"}, "go": {"status": 504, "body": "flow failed\n"}}
+    },
+    {
+      "flow": "budget", "name": "call-limit",
+      "request": {"method": "GET", "path": "/budget"},
+      "mocks": {"probe": [{"status": 503, "body": {"secret": "BOXER_DIST_QA_SYNTHETIC_SECRET"}}]},
+      "expect": {"calls": {"probe": {"count": 1, "method": "GET", "path": "/budget"}}},
+      "error": {"simulation": "CALL_LIMIT", "kong": {"status": 500, "code": "BOXER_LIMIT_EXCEEDED"}, "go": {"status": 502, "body": "flow failed\n"}}
+    },
+    {
+      "flow": "overview", "name": "active-only",
+      "request": {"method": "GET", "path": "/customers/C001/overview"},
+      "mocks": {
+        "customer": [{"status": 200, "delayMs": 40, "body": {"id": "C001", "name": "Alice", "secret": "BOXER_DIST_QA_SYNTHETIC_SECRET"}}],
+        "policies": [{"status": 200, "delayMs": 10, "body": {"items": [{"id": "P001", "active": true}, {"id": "P002", "active": false}]}}]
+      },
+      "expect": {
+        "calls": {"customer": {"count": 1, "method": "GET", "path": "/customers/C001"}, "policies": {"count": 1, "method": "GET", "path": "/customers/C001/policies"}},
+        "response": {"status": 200, "headers": {"Content-Type": "application/json"}, "body": {"id": "C001", "name": "Alice", "activePolicies": ["P001"]}}
+      }
+    },
+    {
+      "flow": "order", "name": "order-book",
+      "request": {"method": "POST", "path": "/orders/TW"}, "requestBody": {"item": "book"},
+      "mocks": {"service_response": [{"status": 201, "body": {"sku": "B7"}}], "price": [{"status": 200, "body": 100}], "tax": [{"status": 200, "body": 5}]},
+      "expect": {
+        "calls": {"service_response": {"count": 1, "method": "POST", "path": "/orders/TW"}, "price": {"count": 1, "method": "GET", "path": "/prices/B7"}, "tax": {"count": 1, "method": "GET", "path": "/tax/TW"}},
+        "response": {"status": 201, "headers": {"Content-Type": "application/json"}, "body": {"sku": "B7", "total": 105, "status": 200}}
+      }
+    },
+    {
+      "flow": "offers", "name": "offers-vip", "request": {"method": "GET", "path": "/offers/vip"},
+      "mocks": {"vip": [{"status": 200, "body": {"source": "vip", "percent": 25}}]},
+      "expect": {"calls": {"vip": {"count": 1, "method": "GET", "path": "/discount/vip"}}, "response": {"status": 200, "headers": {"Content-Type": "application/json"}, "body": {"tier": "vip", "offer": {"source": "vip", "percent": 25}}}}
+    },
+    {
+      "flow": "offers", "name": "offers-business", "request": {"method": "GET", "path": "/offers/business"},
+      "mocks": {"business": [{"status": 200, "body": {"source": "business", "percent": 15}}]},
+      "expect": {"calls": {"business": {"count": 1, "method": "GET", "path": "/discount/business"}}, "response": {"status": 200, "headers": {"Content-Type": "application/json"}, "body": {"tier": "business", "offer": {"source": "business", "percent": 15}}}}
+    },
+    {
+      "flow": "offers", "name": "offers-member", "request": {"method": "GET", "path": "/offers/member"},
+      "mocks": {"member": [{"status": 200, "body": {"source": "member", "percent": 10}}]},
+      "expect": {"calls": {"member": {"count": 1, "method": "GET", "path": "/discount/member"}}, "response": {"status": 200, "headers": {"Content-Type": "application/json"}, "body": {"tier": "member", "offer": {"source": "member", "percent": 10}}}}
+    },
+    {
+      "flow": "offers", "name": "offers-guest", "request": {"method": "GET", "path": "/offers/guest"},
+      "mocks": {"standard": [{"status": 200, "body": {"source": "standard", "percent": 0}}]},
+      "expect": {"calls": {"standard": {"count": 1, "method": "GET", "path": "/discount/standard"}}, "response": {"status": 200, "headers": {"Content-Type": "application/json"}, "body": {"tier": "guest", "offer": {"source": "standard", "percent": 0}}}}
+    }
+  ]
+}

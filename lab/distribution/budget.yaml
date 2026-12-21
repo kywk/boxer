@@ -1,0 +1,10 @@
+apiVersion: boxer/v1
+kind: Composition
+metadata: {name: budget-probe}
+spec:
+  endpoint: {method: GET, path: /budget}
+  mode: aggregate
+  maxCalls: 1
+  nodes:
+    - {id: probe, type: call, service: fault-api, method: GET, path: /budget, retry: {maxAttempts: 2, backoffMs: 10, safe: true}}
+    - {id: result, type: response, status: 200, inputs: {body: probe.body}, headers: {Content-Type: application/json}}
