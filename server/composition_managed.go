@@ -37,17 +37,8 @@ func managedGraph(tx *sql.Tx, r request, f *composition.Document[composition.Flo
 			g.ExpectedStatus = node.Status
 		}
 	}
-	var files exportFiles
-	var doc struct {
-		Routes []struct {
-			Plugins []struct{ Config map[string]any }
-		}
-	}
-	if json.Unmarshal(artifact, &files) != nil || yaml.Unmarshal([]byte(files.Kong), &doc) != nil || len(doc.Routes) != 1 || len(doc.Routes[0].Plugins) != 1 {
-		return g, invalid("target")
-	}
 	var err error
-	g.Config, err = json.Marshal(doc.Routes[0].Plugins[0].Config)
+	g.Config, err = aggregateConfig(artifact)
 	if err != nil {
 		return g, err
 	}
@@ -165,4 +156,17 @@ func (s *server) applyGraph(r request, job *deployment, g kongadmin.Graph, envir
 		return e
 	}
 	return err
+}
+
+func aggregateConfig(artifact json.RawMessage) (json.RawMessage, error) {
+	var files exportFiles
+	var doc struct {
+		Routes []struct {
+			Plugins []struct{ Config map[string]any }
+		}
+	}
+	if json.Unmarshal(artifact, &files) != nil || yaml.Unmarshal([]byte(files.Kong), &doc) != nil || len(doc.Routes) != 1 || len(doc.Routes[0].Plugins) != 1 {
+		return nil, invalid("target")
+	}
+	return json.Marshal(doc.Routes[0].Plugins[0].Config)
 }

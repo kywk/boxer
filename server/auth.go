@@ -105,6 +105,14 @@ func (a *identity) middleware(next http.Handler) http.Handler {
 	})
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if cookie, err := r.Cookie(sessionName); err == nil && cookie.Value != "" {
+			if strings.HasPrefix(r.URL.Path, compositionRoot) {
+				token := contracts.PlanHash("csrf:" + cookie.Value)
+				if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("X-CSRF-Token") != token {
+					report(w, fail(403))
+					return
+				}
+				w.Header().Set("X-CSRF-Token", token)
+			}
 			// D2 authorize validates this opaque handle and resolves current membership.
 			r = r.Clone(r.Context())
 			r.Header.Set("Authorization", "Bearer "+cookie.Value)

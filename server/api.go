@@ -93,6 +93,9 @@ func (s *server) authorize(r *request, role string) error {
 		return fail(403)
 	}
 	for _, key := range []string{"flowId", "deploymentId", "caseId"} {
+		if key == "flowId" && strings.Contains(r.Pattern, compositionRoot+"/") {
+			continue
+		}
 		if id := r.PathValue(key); id != "" && !uuid.MatchString(id) {
 			return fail(404)
 		}
