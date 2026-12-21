@@ -41,7 +41,7 @@ GOFLAGS='-mod=readonly -buildvcs=false' npm run build:editor
 BOXER_CLI=/absolute/path/to/boxer node --test --test-name-pattern='離線 Editor' check.mjs
 ```
 
-發行端新增獨立的 `boxer-editor` 工件時，可沿用 manager-ui 的來源暫存與版本紀錄。以 `build:editor` 取代該分支的引擎與 UI 建置兩步，按原流程比對 `public/engine/{worker.js,boxer.wasm}` 與 `editor/dist/engine/`，將整份 `editor/dist/` 放入工件的 `web/`。預設 `npm run build` 仍供 Manager 使用。
+從專案根目錄執行 `sh scripts/composition/release.sh package editor "$out" "$version"`，指定新的輸出位置與版本。此流程建置 Editor、核對 WASM 及 worker，將靜態網站放在套件的 `web/` 目錄。預設 `npm run build` 仍供 Manager 使用。
 
 以本機 HTTP 靜態站提供 `web/`，開啟目錄網址（尾端含斜線）或 index.html。支援子路徑，不支援直接雙擊 file://。不需要 Kong 或外部服務。
 

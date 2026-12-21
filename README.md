@@ -6,7 +6,7 @@
 
 [穩定化交付紀錄](docs/composition/stabilization/delivery.md)涵蓋 R0–R4。升級前請用原始 YAML 重新驗證 Kong 目標，尤其是[流程錯誤處理、Call 本文輸入與重複路徑參數](docs/composition/stabilization/capabilities.md)。
 
-**Boxer 獨立發行規劃**　[安裝方式與規格](docs/composition/distribution/spec-design.md) · [架構流程圖](docs/composition/distribution/architecture.md) · [F0–F8 進度](docs/composition/distribution/delivery.md)。目前為設計階段。
+**Boxer 獨立發行試用版**　[安裝方式與規格](docs/composition/distribution/spec-design.md) · [架構流程圖](docs/composition/distribution/architecture.md) · [F0–F8 進度](docs/composition/distribution/delivery.md)。已有 [Kong OSS 安裝範例](docs/composition/distribution/packaging.md)、[離線映像建置](kong/distribution/README.md) 與 [Helm Chart](charts/boxer/README.md)。正式支援範圍仍待放行。
 
 ## 先跑一次客戶概覽
 

@@ -1,6 +1,17 @@
 # F1-03／F7-01 驗收基準
 
-## OSS 3.9.1 最終驗收
+## 七波合併後的乾淨候選版
+
+2026-12-21，來源提交 `7ac395038a399e430a2bccf440b815e17b794b27`。每組使用獨立的 tar、rock 和 SHA-256 清單。驗收工具執行前均需確認工作樹乾淨。證據位於 `~/workspace/tests/boxer/dist-waves/receipts/runs/<Run ID>/result.json`。
+
+| Gateway | 執行環境 | Run ID | 結果 |
+|---|---|---|---|
+| OSS 3.9.1 | OrbStack Linux arm64，DB-less | `20261221T091353Z-5f5f9e97` | V03、V12 通過，101/101 |
+| Enterprise 3.10.0.0 | OrbStack Linux arm64，DB-less，另用 OSS 3.9.1 安裝 rock | `20261221T091628Z-ae7bdcbc` | V03、V12 通過，101/101 |
+
+OSS 外掛 tar SHA-256 為 `f99b882ba59ff98cc65f027354cdbe34630e016c79e0956db53164934389040a`，all.rock 為 `0a19576275eb80afb3d31d2e089599770eb8c5ebcc73c8829371a05644a70d5f`。平台 worker 封存檔為 `61cc75d7c97a3203af654733c5ba04826506ce07a96eacb273cc55c9dd8b4c5d`。這些摘要僅供內部核對。三組 Helm 3.19.0 lint 與渲染通過，實際叢集另行驗收。
+
+## OSS 3.9.1 合併前驗收
 
 2026-12-21，**V03 PASS，V12 PASS，101/101 通過，退出碼 0**。
 外掛 tar／rock 從 HEAD `8aeeb838321b84c666aa8abcb48212a813e9fcf6` 重建。
@@ -47,7 +58,7 @@ Content-Type、非空 requestId、完整欄位與錯誤碼。上游失敗為 502
 
 | 項目 | 本輪可用範圍 |
 |---|---|
-| 實體路徑 | `/Users/kywk/workspace/worktrees/boxer/qa`、`/Users/kywk/workspace/tests/boxer/dist-waves/qa`，解析後位於 workspace |
+| 實體路徑 | `~/workspace/worktrees/boxer/qa`、`~/workspace/tests/boxer/dist-waves/qa`，解析後位於 workspace |
 | 主機／原生架構 | macOS 27.3（Darwin 27.3.0）、arm64，生成的 Go 服務實際於此平台啟動 |
 | Docker | OrbStack 29.8.2，Unix socket 本機 daemon，Linux aarch64/arm64；可使用同架構 Linux 容器。獨立原生 Linux 節點與 amd64 原生節點待驗 |
 | Kong 映像 | OSS `kong:3.9.1`、Enterprise `kong/kong-gateway:3.10.0.0` 已快取。皆使用 DB-less 隔離單節點及合成資料，Enterprise 正式授權範圍待驗 |

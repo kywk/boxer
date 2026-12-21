@@ -4,7 +4,33 @@
 
 使用既有 Kong 時，先查相容矩陣，再安裝外掛與相符的本機執行元件。平台允許掛載檔案、啟動受限子程序且通過預檢時，可沿用原映像。需不可變映像的團隊可選預建映像，或以同一批套件製作企業衍生映像。這三條路都不要求從原始碼重新編譯 Kong。
 
-## 現況與缺口
+## Kong OSS 3.9.1 試用
+
+從乾淨的 Git 工作樹執行，需 Python 3.9+。以下只打包及校驗，不修改現有 Kong。每次使用新目錄，因為目前不同提交的外掛版本仍同為 0.6.0。請以完整提交、build.json 與 SHA-256 辨識工件。
+
+```sh
+set -eu
+base="$HOME/workspace/tests/boxer/release"
+mkdir -p "$base"
+test "$(cd "$base" && pwd -P)" = "$base"
+out=$(mktemp -d "$base/run.XXXXXX")
+export TMPDIR="$out"
+release=scripts/composition/release.sh
+KONG_EXPECTED_VERSION=3.9.1 sh "$release" package boxer "$out"
+sh "$release" verify "$out/boxer-0.6.0.tar.gz"
+sh "$release" verify "$out/kong-plugin-boxer-0.6.0-1.all.rock"
+sh "$release" install "$out/boxer-0.6.0.tar.gz" "$out/installed"
+printf '%s\n' "$out"
+```
+
+1. 依 [worker 建置與自檢](../../../worker/README.md) 取得目標架構的版本目錄。將其唯讀掛載至 `/opt/boxer/workers/0.1.0-dev`。tar 路徑將 `installed/boxer-0.6.0` 唯讀掛載至 `/opt/boxer/plugins/0.6.0`。使用 rock 可透過下方 deploy 命令安裝，或採用 [LuaRocks 驗收流程](../../../lab/distribution/README.md) 的隔離安裝樹。不要同時載入兩套模組。
+2. 在保留其他設定下，將 `/opt/boxer/plugins/0.6.0/?.lua` 放在 Lua 路徑前方，保留預設搜尋路徑 `;;`。保留 bundled 與既有外掛並加入 boxer。依[外掛設定](../../../kong/plugins/boxer/README.md)傳入 worker 絕對路徑與服務白名單。以非 root 的 Gateway 身分執行 `sh /opt/boxer/plugins/0.6.0/check-kong.sh`，確認顯示 protocol 1。
+3. 直接部署 DB-less 站台時，依外掛文件先驗證實際要載入的 JSON。將文件範例的 `-I /opt` 與指令檔根目錄換成上述外掛版本目錄。再用[實機驗收工具](../../../lab/distribution/README.md)確認流量、移除與四目標行為。測試用站台不可覆蓋現役設定。
+4. 使用不可變映像時，改依[離線組裝](../../../kong/distribution/README.md)或 [Helm](../../../charts/boxer/README.md) 部署。發行前另經[離線收件檢查](../../../scripts/distribution/README.md)。本機校驗檔只用於偵測損壞，正式安裝須從受信任清單取得摘要。
+
+可寫入版本目錄的 Linux 節點若具備 Python、Kong 與相符 worker，可使用 `sh scripts/composition/release.sh deploy ARCHIVE PARENT VERSION SOURCE_COMMIT SHA256`。成功後依 JSON 結果設定節點並將目錄改為唯讀。此命令會預檢並拒絕覆寫不同內容。移除前須解除全部引用並保護路由，再以相同參數改用 `remove` 並附上 `--confirmed-unused`。單純 install 解包不代表預檢通過。
+
+## 開工時的觀察與缺口
 
 下表是開工依據，正式支援清單須用同一候選版重新產生。版本 `0.7.0` 是提議值，尚未發布。既有 `0.6.0` 曾對應多個工作樹，不能只比對版號。
 
@@ -15,7 +41,7 @@
 | [OSS 驗收環境](../../../lab/oss/README.md)、PostgreSQL | 流程分支、代理與受限回寫曾在本機運作 | 此映像包含整合程式，不能當成獨立套件通過的證據 |
 | [舊版 3.10.0.0 紀錄](../deployment.md)、Linux arm64、DB-less | 舊建置有單節點及回環流量驗證 | 未重驗本次來源、正式授權環境與 Hybrid |
 
-現有 [release.sh](../../../scripts/composition/release.sh) 能封裝外掛、CLI 和 UI。其外掛範本預設以 `kong/kong-gateway` 為基底，`KONG_EXPECTED_VERSION` 僅改版號。切換 OSS 時須另外指定基底並處理原生相依，參考 [Dockerfile.oss](../../../kong/Dockerfile.oss)。下列 F1–F8 內容均為目標契約。
+現有 [release.sh](../../../scripts/composition/release.sh) 能封裝外掛、CLI 和 UI。其外掛範本預設以 `kong/kong-gateway` 為基底，`KONG_EXPECTED_VERSION` 僅改版號。切換 OSS 時須另外指定基底並處理原生相依，參考 [Dockerfile.oss](../../../kong/Dockerfile.oss)。下列 F1–F8 內容為目標契約，實作範圍及尚未通過的組合見[交付紀錄](delivery.md)。
 
 ## 安裝單位
 

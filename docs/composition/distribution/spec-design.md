@@ -2,7 +2,7 @@
 
 **平台團隊可在相容的既有 Kong 安裝 Boxer，新使用者可選預建映像，企業可以沿用自己的基底重建。** 三條路徑使用相同外掛、執行契約與驗收案例。作者可以只用離線 Editor 或 CLI，線上管理與 Manager 內嵌各自選配。
 
-本輪 F0 交付設計。F1–F8 是計畫，未宣告正式支援或上架。依 [ADR 0023](../../adr/0023-independent-kong-distribution.md) 執行。現有預覽套件仍依[原部署手冊](../deployment.md)操作。
+F0–F8 已有分批實作與本機驗證，實際通過範圍以[交付紀錄](delivery.md)為準，尚未正式上架。依 [ADR 0023](../../adr/0023-independent-kong-distribution.md) 執行。現有預覽套件仍依[原部署手冊](../deployment.md)操作。
 
 | 要解決的問題 | 閱讀入口 |
 |---|---|

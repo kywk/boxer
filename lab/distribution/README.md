@@ -24,7 +24,7 @@
 
 ### 最終整合候選
 
-在目前 worktree 從 HEAD 封裝，輸出目錄須為全新路徑。以下以 OSS 3.9.1 與 arm64 worker 為例。
+在目前 worktree 從 HEAD 封裝，輸出目錄須為全新路徑。以下以 OSS 3.9.1 與 arm64 worker 為例。先將 WORKER_DIR 設為[解包後的 worker 版本目錄](../../worker/README.md)，GO_MODULE_DOWNLOAD 指向已備妥的 Go 模組快取 cache/download。
 
 ```sh
 export TMPDIR="$HOME/workspace/tests/boxer/dist-waves/receipts"
@@ -36,8 +36,8 @@ python3 -B lab/distribution/verify.py \
   --rock "$candidate/kong-plugin-boxer-0.6.0-1.all.rock" \
   --image kong:3.9.1 \
   --context orbstack \
-  --worker-dir "$HOME/workspace/tests/boxer/dist-waves/worker/docker/run.WnTIZk/boxer-jq-worker-0.1.0-dev-linux-arm64" \
-  --modules-from "$HOME/workspace/tests/boxer/flow-go/go/pkg/mod/cache/download"
+  --worker-dir "${WORKER_DIR:?}" \
+  --modules-from "${GO_MODULE_DOWNLOAD:?}"
 ```
 
 原生 `kong:3.9.1` 已含 `/usr/bin/unzip`。驗證 Enterprise 3.10 時，改用對應版本工件及

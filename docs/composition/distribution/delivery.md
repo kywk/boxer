@@ -2,25 +2,45 @@
 
 [規格](spec-design.md) · [計畫](implementation-plan.md) · [派工](tasks.md) · [驗收](validation.md)
 
-## 2026-12-21 開工基準
+## 2026-12-21 本機整合交付
 
-本輪以 F 編號追蹤，與[穩定化 R0–R4](../stabilization/delivery.md)分開。現有環境觀察見[相依與缺口](packaging.md)。尚無可對外宣告的正式相容矩陣。
+**內部試用，未公開發布。** 本次驗收以 Kong OSS 3.9.1、Linux arm64、DB-less、隔離 worker 0.1.0-dev 為核心。外掛沿用 0.6.0，必須同時核對來源提交及工件摘要。不同批次證據保留原始來源，不能合併推論為正式支援清單。
 
-| 批次 | 狀態 | 可交付內容或下一個檢查點 |
+| 批次 | 本次交付 | 驗收範圍與保留條件 |
 |---|---|---|
-| F0 | 文件已交付 | [ADR 0023](../../adr/0023-independent-kong-distribution.md)、[架構圖](architecture.md)、安裝與[管理契約](management-api.md)、工作卡及驗收表 |
-| F1 | 待開工 | 選定來源，雙格式安裝與回復 |
-| F2 | 待開工 | 原始映像搭配隔離 worker，原生 amd64、arm64 |
-| F3 | 待開工 | OCI 索引、企業映像與離線演練 |
-| F4 | 待開工 | 靜態 Editor 與 CLI、受管 v2 作業分開驗收 |
-| F5 | 待開工 | 每個 GUI build 的雙實例測試 |
-| F6 | 待開工 | Helm 兩種模式與部分失敗演練 |
-| F7 | 待開工 | 跨目標、平台相容與容量報告 |
-| F8 | 待開工 | 內部候選、驗簽、散布審查。公開發布另行授權 |
+| F0 | [ADR 0023](../../adr/0023-independent-kong-distribution.md)、[架構](architecture.md)、[工作卡](tasks.md) | 需求、部署及復原責任已記錄 |
+| F1 | [封裝、預檢、安裝、移除](packaging.md) | tar 與 all.rock 同源。實機檢查 Schema、流量、解除引用及移除。原始映像需另掛載 worker |
+| F2 | [Linux worker](../../../worker/README.md) 與 [Gateway](../../../kong/plugins/boxer/README.md) | arm64 自檢、28 個協定案例及資源限制通過。並行與回收另有模擬測試。amd64 僅模擬建置，原生驗收未通過前不列支援 |
+| F3 | [離線映像與 OCI 組裝](../../../kong/distribution/README.md) | arm64 映像已核對 Schema、Customer Overview 和呼叫數。多架構索引腳本已有檢查，未完成雙平台實際交付 |
+| F4 | [Editor](../../../frontend/b1/README.md)、CLI、[受管 API](../../../server/testing.md) | PostgreSQL 整合測試及 B1 21/21 通過。受管寫入使用模擬平台，正式啟用需要平台原子更新及逐節點證據 |
+| F5 | [Manager 受管入口](../../../frontend/manager-integration/README.md) | 新分頁、實例隔離、未知 build 拒絕及模擬安裝通過。真實 Manager 與身分端到端驗收仍待執行 |
+| F6 | [Chart、預建與 init 模式](../../../charts/boxer/README.md) | Helm 3.19.0 lint、三組渲染、隔離容器 init 與 readiness 已測。未驗雙節點 Kubernetes、外部資料庫及 Hybrid 回復 |
+| F7 | [四目標完整案例](../../../lab/distribution/BASELINE.md) | OSS 3.9.1 及 Enterprise 3.10.0.0 的 arm64 DB-less V03、V12 各通過 101/101。其他版本、拓撲、容量預算及告警演練不在通過範圍 |
+| F8 | [離線清單與簽章工具](../../../scripts/distribution/README.md) | 一次性測試金鑰驗簽及 12 項拒絕案例通過。正式信任根、SBOM、來源證明、授權審查與上架尚未完成 |
 
-## 開工交接
+### 合併與驗收紀錄
 
-檢視時分支為 `feat/boxer-flow-control`，HEAD 短碼 `9eb8d43`。工作樹另含流程控制變更。此紀錄只標示設計時點，沒有指定該工作樹為發行來源。下一張卡為 **F1-01**。若分支能力尚未納入乾淨提交，先以不含分支的版本驗證封裝，待整合後換摘要重跑。不得沿用舊版本標籤覆蓋既有工件。
+F 編號代表功能範圍。下表依實際平行開發後的合併順序排列。工作樹建立前先保存流程控制 `4ea04ea` 與設計 `03c6026`。
+
+| 波次 | 整合提交 | 驗收重點 |
+|---|---|---|
+| 1 | `8ccef10` | tar、rock 模組逐檔一致，離線 Editor 與 CLI 一致，條件草稿與授權 |
+| 2 | `acef79e` | 原始 OSS 映像掛載 worker，兩格式均通過預檢、Schema 與 C001 |
+| 3 | `5026227` | 管理端作業與持久查證。跨入口返回及查證權限落差移入下一波修正 |
+| 4 | `fce33b1` | 發行腳本與受管入口，Contracts、Server、PostgreSQL、B1、WASM 和 Manager 模擬驗收 |
+| 5 | `8aeeb83` | 拒絕非法 jq、對齊 call-limit，後續驗收發現 Go 上游錯誤及逾時仍為純文字 |
+| 6 | `0eaa344` | 映像與 Helm 整合，補強 DB-less 冷啟動的需求移至下一波 |
+| 7 | `7ac3950` | 統一 JSON 錯誤與呼叫紀錄，串接部署前站台檢查 |
+
+### 升級注意事項
+
+- 整合映像及 Chart 的 DB-less 入口先檢查完整站台 JSON，再載入同一檔案。既有 YAML 須先轉檔。arm64 實測非法 jq 在啟動前退出、合法路由回 200、原映像回切空站台後回 404。此結果僅涵蓋設定回切，尚未做舊版映像回切。
+
+- 重新產生與建置 Go 服務後，上游錯誤、逾時與呼叫超額依序為 502、504、500，本文改讀 JSON 的 code 與 requestId。舊客戶端若比對純文字，先調整解析再升級。
+- 已有流程控制的站台要先保留相容設定。回切時先恢復舊版可讀的設定，再換回舊套件與 worker。不要直接覆寫既有版本目錄。
+- 管理端使用新工作區資料表及受管綁定，上線前應在隔離資料庫核對遷移。原生 Kong 缺少受管發布所需的原子介面時只開放授權範圍內的預覽、草稿與匯出。不得回退到 demo PATCH。
+
+## 正式放行前待辦
 
 | 風險與待決項 | 主責與決策時點 | 尚未解決時的處置 |
 |---|---|---|
