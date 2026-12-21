@@ -1,0 +1,45 @@
+replicaCount: 2
+
+image:
+  # Local candidate example. Use the approved image reference and digest for deployment.
+  reference: boxer-local/kong:3.9.1-0.6.0-0.1.0-dev
+  pullPolicy: Never
+imagePullSecrets: []
+
+installation:
+  mode: prebuilt # prebuilt | init
+  pluginVersion: "0.6.0"
+  workerVersion: "0.1.0-dev"
+  # Init mode copies the verified package trees from an image using the F3 environment contract.
+  bundleImage:
+    reference: ""
+    pullPolicy: Never
+
+config:
+  mode: db-less # db-less | external
+  # Supply the complete compatible declarative site, or a versioned ConfigMap/Secret.
+  inline: |
+    _format_version: "3.0"
+    _transform: true
+  existingConfigMap: ""
+  existingSecret: ""
+  key: kong.yaml
+  # External configuration uses an already managed PostgreSQL or Hybrid control plane.
+  externalRole: traditional # traditional | data_plane
+
+kong:
+  # Include any other plugins, Lua search paths and Nginx environment names in use.
+  additionalPlugins: []
+  additionalLuaPaths: []
+  additionalNginxEnv: []
+  adminListen: 127.0.0.1:8001
+  # Kubernetes EnvVar entries, including valueFrom for credentials and service bindings.
+  env: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  uid: 1000
+  gid: 1000
+  resources: {}
+
+service:
+  port: 8000

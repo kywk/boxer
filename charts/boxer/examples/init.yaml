@@ -1,0 +1,8 @@
+image:
+  reference: kong:3.9.1@sha256:76c14b93e989f7f4418039f7f9789ca32564016211c86ac1a18022f4788e7b9c
+  pullPolicy: Never
+installation:
+  mode: init
+  bundleImage:
+    reference: boxer-local/kong:3.9.1-0.6.0-0.1.0-dev
+    pullPolicy: Never
