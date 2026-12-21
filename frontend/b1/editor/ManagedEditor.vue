@@ -30,7 +30,7 @@ const error = shallowRef('')
 const denied = shallowRef(false)
 const now = shallowRef(Date.now())
 const jobId = shallowRef(params.get('deploymentId') ?? '')
-const { request } = management()
+const { request, openInstance } = management()
 const fromManager = params.get('from') === 'manager'
 const closePage = () => window.close()
 let flow = ''
@@ -40,6 +40,7 @@ const dirty = computed(() => source.value !== (draft.value?.sourceYaml ?? snapsh
 const stale = computed(() => !!draft.value && draft.value.baseRevision !== snapshot.value?.baseRevision)
 const expired = computed(() => !(Date.parse(preview.value?.expiresAt ?? '') > now.value))
 const restrictions: Record<string, string> = {
+  DEPLOYMENT_PENDING: '部署尚未完成，請更新作業狀態',
   ROLE: '角色僅可檢視', UNSUPPORTED_SCOPE: '實例範圍不支援', TARGET_UNSUPPORTED: '目標需由部署管線處理',
   NO_WRITE_PROOF: '缺少安全寫入證明', UNVERIFIED_SOURCE: '來源未核對', INVALID_BASE: '基準無效',
   DEPENDENCY_DENIED: '相依服務未獲授權', REMOTE_DRIFT: '線上設定已變更',
@@ -81,16 +82,10 @@ async function load() {
     bindings.value = (await request<Binding[]>(scope + '/flows')).filter(b => b.targetId && b.instanceId && b.routeId)
     return
   }
-  const s = await request<Snapshot>(scope + '/targets/' + segment(target) + '/instances/' + segment(instance))
-  if (s.targetId !== target || s.instanceId !== instance || !s.routeId || (route && s.routeId !== route)) {
-    throw new Error('無法核對目標、實例或 Route')
-  }
-  flow = scope + '/flows/' + segment(s.flowId)
-  try {
-    draft.value = await request<Draft>(flow + '/draft')
-  } catch (e) {
-    if (!(e instanceof ApiError && e.status === 404)) throw e
-  }
+  const opened = await openInstance(scope, target, instance, route)
+  const s = opened.snapshot
+  flow = opened.flow
+  draft.value = opened.draft
   source.value = draft.value?.sourceYaml ?? s.sourceYaml ?? ''
   snapshot.value = s
   if (source.value) {
@@ -245,7 +240,7 @@ onUnmounted(() => {
             </div>
             <template v-if="pending">
               <p class="bad">回應未確認，已暫停新發布。</p>
-              <button :disabled="busy || !can('publish')" @click="run(() => send('retry'))">同鍵重試原請求</button>
+              <button :disabled="busy || denied" @click="run(() => send('retry'))">同鍵重試原請求</button>
             </template>
             <template v-if="job">
               <p role="status">{{ job.status }} · {{ job.status === 'ACTIVE' ? '已生效，請重新載入基準' : job.status === 'FAILED' ? '部署失敗' : '尚未確認全節點生效' }}</p>
@@ -254,7 +249,7 @@ onUnmounted(() => {
                 <p class="bad">已凍結發布。查證只讀回狀態，不重送外掛修改。</p>
                 <div class="actions">
                   <input v-model.trim="reconcileReason" aria-label="查證原因" placeholder="查證原因">
-                  <button :disabled="busy || !can('publish') || !reconcileReason || !!pending" @click="run(() => send('reconcile'))">重新查證</button>
+                  <button :disabled="busy || denied || !job.actions?.includes('reconcile') || !reconcileReason || !!pending" @click="run(() => send('reconcile'))">重新查證</button>
                 </div>
               </template>
             </template>

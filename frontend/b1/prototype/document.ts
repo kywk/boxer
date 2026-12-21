@@ -1,4 +1,4 @@
-import { isMap, isScalar, parseDocument, visit } from 'yaml'
+import { isMap, isNode, isScalar, parseDocument, visit } from 'yaml'
 
 export type Point = { x: number, y: number }
 export type Step = {
@@ -58,7 +58,10 @@ export function inspect(source: string, arrangeMissing = false) {
         { x: 32 + i%3*280, y: 32 + Math.floor(i/3)*240 })
     })
     const path = (id:string) => [...base, nodes.findIndex(n => n.id === id)]
-    const offset = (id:string, field='id') => doc.getIn([...path(id),field],true)?.range?.[0] ?? 0
+    const offset = (id:string, field='id') => {
+      const node = doc.getIn([...path(id),field],true)
+      return isNode(node) ? node.range?.[0] ?? 0 : 0
+    }
     for (const n of nodes) {
       if (n.inputs!=null && (typeof n.inputs!=='object'||Array.isArray(n.inputs))) throw Error(n.id+' 的 inputs 需要鍵值對')
       if (n.dependsOn!=null && !Array.isArray(n.dependsOn)) throw Error(n.id+' 的 dependsOn 需要陣列')
@@ -100,7 +103,7 @@ export function inspect(source: string, arrangeMissing = false) {
       }
     }
     if (!nodes.length) problems.push({id:'',field:'nodes',message:'請新增節點'})
-    function edit(change:(copy:typeof doc)=>void) {
+    function edit(change:(copy:ReturnType<typeof doc.clone>)=>void) {
       const copy = doc.clone()
       change(copy)
       return copy.toString({lineWidth:0})

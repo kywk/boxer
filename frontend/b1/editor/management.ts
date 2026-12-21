@@ -11,7 +11,7 @@ export type Preview = {
   diff: { nodeId: string; field: string; before: unknown; after: unknown }[]
   issues: unknown[]; tests?: unknown
 }
-export type Job = { deploymentId: string; status: string; flowId?: string; targetId?: string; instanceId?: string }
+export type Job = { deploymentId: string; status: string; flowId?: string; targetId?: string; instanceId?: string; routeId?: string; actions?: string[] }
 
 const messages: Record<number, string> = {
   401: '請重新登入', 403: '權限不足或工作階段已失效', 404: '找不到資源或服務尚未開放',
@@ -19,8 +19,10 @@ const messages: Record<number, string> = {
   422: '內容不符合契約', 428: '缺少版本條件', 503: '管理服務暫時無法使用',
 }
 export class ApiError extends Error {
-  constructor(readonly status: number, detail = '') {
+  readonly status: number
+  constructor(status: number, detail = '') {
     super([status, messages[status] ?? '管理請求失敗', detail].join(' '))
+    this.status = status
   }
 }
 
@@ -57,5 +59,20 @@ export function management() {
     }
     return data
   }
-  return { request }
+
+  async function openInstance(scope: string, target: string, instance: string, route: string | null) {
+    const s = await request<Snapshot>(scope + '/targets/' + segment(target) + '/instances/' + segment(instance))
+    if (s.targetId !== target || s.instanceId !== instance || !s.routeId || (route && s.routeId !== route)) {
+      throw new Error('無法核對目標、實例或 Route')
+    }
+    const flow = scope + '/flows/' + segment(s.flowId)
+    let draft: Draft | undefined
+    try {
+      draft = await request<Draft>(flow + '/draft')
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e
+    }
+    return { snapshot: s, flow, draft }
+  }
+  return { request, openInstance }
 }
