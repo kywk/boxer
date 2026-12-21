@@ -1,0 +1,10 @@
+apiVersion: boxer/v1
+kind: Composition
+metadata: {name: fault-probe}
+spec:
+  endpoint: {method: GET, path: '/faults/{kind}'}
+  mode: aggregate
+  timeoutMs: 600
+  nodes:
+    - {id: probe, type: call, service: fault-api, method: GET, path: '/faults/{kind}', inputs: {kind: request.path.kind}}
+    - {id: result, type: response, status: 200, inputs: {body: probe.body}, headers: {Content-Type: application/json}}

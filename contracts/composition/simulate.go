@@ -18,12 +18,30 @@ import (
 
 // Simulate executes one mock-only case without consulting its expectations.
 func Simulate(f *Document[Flow], e *Document[Environment], c Case) (Reply, error) {
+	return simulate(f, e, c, nil)
+}
+
+func simulate(f *Document[Flow], e *Document[Environment], c Case, trace *[]MockCall) (Reply, error) {
 	p, err := mockPlan(f, e)
 	if err != nil {
 		return Reply{}, err
 	}
-	reply, _, err := p.run(c)
+	reply, _, err := p.run(c, trace)
 	return reply, err
+}
+
+// MockCall records only dispatched attempts, without paths or payloads.
+type MockCall struct {
+	Node    string `json:"node"`
+	Attempt int    `json:"attempt"`
+	Index   int    `json:"index"`
+}
+
+// SimulateWithTrace preserves the mock dispatch log even when execution fails.
+func SimulateWithTrace(f *Document[Flow], e *Document[Environment], c Case) (Reply, []MockCall, error) {
+	trace := []MockCall{}
+	reply, err := simulate(f, e, c, &trace)
+	return reply, trace, err
 }
 
 func mockPlan(f *Document[Flow], e *Document[Environment]) (*plan, error) {
@@ -83,7 +101,7 @@ func callPath(template string, inputs map[string]any) (string, error) {
 
 var errMock = errors.New("mock sequence exhausted")
 
-func (p *plan) run(c Case) (Reply, map[string][]Endpoint, error) {
+func (p *plan) run(c Case, trace *[]MockCall) (Reply, map[string][]Endpoint, error) {
 	// Reserve fixed attempt slots per input so scheduling cannot swap samples.
 	strides := map[string]int{}
 	for _, n := range p.order {
@@ -97,6 +115,9 @@ func (p *plan) run(c Case) (Reply, map[string][]Endpoint, error) {
 		mu.Lock()
 		index := len(calls[req.Node])
 		calls[req.Node] = append(calls[req.Node], Endpoint{req.Method, req.Path})
+		if trace != nil {
+			*trace = append(*trace, MockCall{Node: req.Node, Attempt: req.Attempt, Index: req.Index})
+		}
 		mu.Unlock()
 		if stride := strides[req.Node]; stride != 0 {
 			index = req.Index*stride + req.Attempt - 1
@@ -137,7 +158,7 @@ func Test(f *Document[Flow], e *Document[Environment], s *Document[Suite]) error
 		return err
 	}
 	for _, c := range s.Spec.Cases {
-		got, calls, err := p.run(c)
+		got, calls, err := p.run(c, nil)
 		if err != nil {
 			return fmt.Errorf("%s: %w", c.Name, err)
 		}

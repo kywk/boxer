@@ -365,3 +365,12 @@ func TestMergeModes(t *testing.T) {
 		t.Fatal(m)
 	}
 }
+
+func TestSimulateTraceCallLimit(t *testing.T) {
+	f, e := documents(t, "aggregate\n  maxCalls: 1", call+"private, retry: {maxAttempts: 2, safe: true}"+finish)
+	_, calls, err := SimulateWithTrace(f, e, Case{Request: f.Spec.Endpoint, Mocks: map[string][]Reply{"source": {{Status: 503, Body: "secret"}}}})
+	var failure *Failure
+	if !errors.As(err, &failure) || failure.Code != "CALL_LIMIT" || !reflect.DeepEqual(calls, []MockCall{{Node: "source", Attempt: 1, Index: -1}}) {
+		t.Fatalf("calls=%v err=%v", calls, err)
+	}
+}

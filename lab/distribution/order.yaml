@@ -1,0 +1,51 @@
+apiVersion: boxer/v1
+kind: Composition
+metadata:
+  name: submit
+spec:
+  mode: proxy
+  upstream: orders
+  maxCalls: 3
+  maxConcurrent: 1
+  timeoutMs: 3000
+  nodes:
+    - id: result
+      type: response
+      headers: {Content-Type: application/json}
+      inputs: {body: receipt}
+    - id: receipt
+      type: jq
+      outputMode: single
+      inputs: {order: service_response.body, price: price.body, tax: tax.body, status: price.status}
+      jq: '{sku:.order.sku, total:(.price + .tax), status:.status}'
+    - id: price
+      type: call
+      service: catalog
+      method: GET
+      path: /prices/{sku}
+      inputs: {sku: product}
+      timeoutMs: 1000
+      retry: {maxAttempts: 2, backoffMs: 20, exponential: true, jitter: true, safe: true}
+    - id: tax
+      type: call
+      service: catalog
+      method: GET
+      path: /tax/{region}
+      inputs: {region: request.path.region}
+      after: [product]
+    - id: product
+      type: jq
+      inputs: {reply: service_response.body}
+      outputMode: single
+      jq: '.reply.sku'
+    - id: forward
+      type: service_request
+      inputs: {body: sanitize}
+    - id: sanitize
+      type: jq
+      inputs: {payload: request.body}
+      outputMode: single
+      jq: '{item:.payload.item}'
+  endpoint:
+    method: POST
+    path: /orders/{region}

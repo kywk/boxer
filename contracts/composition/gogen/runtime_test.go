@@ -41,7 +41,21 @@ spec:
 	e := example[composition.Environment](t, "environment")
 	e.Spec.Services["original"] = composition.Service{Provider: "url", URL: "https://example.invalid/base"}
 	dir := t.TempDir()
-	if err := Write(dir, "example.org/api", f, e); err != nil {
+	budget, err := composition.Parse[composition.Flow]("budget.yaml", []byte(`apiVersion: boxer/v1
+kind: Composition
+metadata: {name: budget}
+spec:
+  endpoint: {method: GET, path: /budget}
+  mode: aggregate
+  maxCalls: 1
+  nodes:
+    - {id: probe, type: call, service: original, method: GET, path: /budget, retry: {maxAttempts: 2, safe: true}}
+    - {id: result, type: response, status: 200, inputs: {body: probe.body}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteProject(dir, "example.org/api", []*composition.Document[composition.Flow]{f, budget}, e); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "flow_follow_handler.go"))

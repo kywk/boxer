@@ -1,6 +1,7 @@
 local typedefs = require "kong.db.schema.typedefs"
 local aggregate = require "kong.plugins.boxer.aggregate"
 local validate = aggregate.validate
+local jq = require "kong.plugins.boxer.jq_single"
 
 local strings = { type="map", keys={type="string"}, values={type="string"} }
 local node = {
@@ -73,7 +74,13 @@ local schema = {
           field_sources = { "plan", "plan_hash", "mode", "path", "services", "nodes", "method", "upstream", "timeoutMs", "maxCalls", "maxConcurrent" },
           fn = function(conf)
             local plan, err = validate(conf)
-            return plan ~= nil, err
+            if not plan then return false, err end
+            -- DB-less startup runs in init. Require the offline gate there.
+            if plan.targets and ngx.get_phase() == "content" then
+              local ok, why = jq.check(plan.nodes)
+              return ok == true, why
+            end
+            return true
           end,
         } },
       },

@@ -44,7 +44,7 @@ JSON，再執行追加 GET 與隔離 jq。只有圖中的 call 使用 resty.http
 - 可引用 request.path.參數、request.body、service_response.body、jq 節點 ID、GET 節點的 body 或 status 及其兩欄物件。路徑參數須獨占一段，值限 1–256 個英數、底線、波浪號或連字號。response 僅允許 application/json，代理省略 status 或設 0 沿用上游狀態。
 - 最多 50 節點，maxCalls 預設及上限 30，含代理。maxConcurrent 預設 2、上限 10，按批次並行 GET。timeoutMs 預設 3000，流程最高 10000，單一 GET 最高 3000。請求、各次上游和 jq 各自限制 256 KiB。請另設入口緩衝與本文上限。
 - GET call 可設 `retry: {maxAttempts: 3, backoffMs: 20, exponential: true, jitter: true}`。預設一次，含首次最多三次。408、429、5xx、傳輸失敗與單次逾時可重試。固定退避可設 0–10000 ms，指數退避逐次加倍，抖動在當次退避範圍內隨機取值。Retry-After 秒數或 HTTP 日期指定最短等待，等待達剩餘流程期限就保留原失敗。每次嘗試都計入 maxCalls，超額回 500 BOXER_LIMIT_EXCEEDED。safe 不會開放其他方法或重送原生代理。
-- jq 支援 single、first、array。沿用 boxer-jq 的詞彙限制、獨立程序、清空環境僅留 LANG=C、seccomp、128 MiB、CPU 與 alarm 各一秒、64 筆上限，每個 Kong worker 同時最多四個子程序。副本另支援 first 提早停止，更新隔離程式時須同步檢查兩處。語法於執行時才編譯，失敗不回退至行程內 jq。
+- jq 支援 single、first、array。沿用 boxer-jq 的詞彙限制、獨立程序、清空環境僅留 LANG=C、seccomp、128 MiB、CPU 與 alarm 各一秒、64 筆上限，每個 Kong worker 同時最多四個子程序。副本另支援 first 提早停止，更新隔離程式時須同步檢查兩處。執行時仍由隔離程序編譯與求值，失敗不回退至行程內 jq。
 - 不支援其他節點、動態標頭、非 JSON 串流、任意 URL 或完整 Go 執行語意。JSON 經 Lua CJSON 轉碼，長整數請用字串。未驗外部 HTTPS、其他映像或壓力負載。
 
 ## 條件與合併
@@ -52,3 +52,22 @@ JSON，再執行追加 GET 與隔離 jq。只有圖中的 call 使用 resty.http
 - branch 以 jq 對 inputs 求出單一布林值，再選 then 或 else 引用。switch 以單一字串、數值或布林值對應 cases（1–50 組），未命中走 else。數值以 Lua tostring 比對，涉及高精度或科學記號時請使用字串。
 - 所有分支都會驗證並計入靜態呼叫上限。分支目標只有選中才求值，若同時列入 inputs、after 或其他必要相依，仍會執行。
 - merge 的 named 模式依 inputs 建立物件。object、array、byKey 依 branches 的 1–50 個引用依序合併物件、串接陣列或依 key 合併資料列。同鍵後值覆蓋前值，byKey 依首次出現排序並區分型別。每個 merge 的輸入累計與輸出各限 256 KiB，重複引用重複計算。
+
+## 部署前 jq 驗證
+
+Kong Gateway 3.10.0.0 的 DB-less Admin API 在 `content` 驗證 `POST /config` 時，
+Boxer 會對每張圖的 jq、branch、switch（含未選路徑）逐一執行 worker 的 check。
+相同程式在圖內只編譯一次，整張圖共用一秒期限。編譯、逾時、忙碌或環境錯誤都拒絕設定。
+
+啟動讀取宣告檔的 `init` 無法使用 `ngx.pipe`。原生 schema 在非 `content` 階段只做結構與詞彙檢查，
+直接啟動仍可能接受非法 jq。部署管線須先以 Gateway 身分、相同外掛、服務清單與唯讀 worker
+執行下列閘門，非零退出即停止部署。範例使用協定 1，先完成上述環境設定與套件預檢。
+
+```sh
+: "${BOXER_JQ_WORKER:?}" "${BOXER_AGGREGATE_SERVICES:?}"
+resty --main-conf 'env BOXER_JQ_WORKER; env BOXER_AGGREGATE_SERVICES;' \
+  -I /opt /opt/kong/plugins/boxer/check-config.lua /deploy/kong.json || exit 1
+```
+
+輸入為含 Boxer 的完整 Kong 宣告 JSON，涵蓋頂層與巢狀 Service、Route 外掛。
+YAML 先轉成 JSON，驗證後直接部署同一份唯讀 JSON。此步驟不取代 Kong 完整 schema 與流量驗收。
