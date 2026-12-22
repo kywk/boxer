@@ -4,10 +4,11 @@ import type { Host } from '../manager/hosts.ts'
 import { inspect } from './document.ts'
 import { downloadYaml, fileDraft, readYaml, restoreFile } from './localFile.ts'
 import { useHistory } from './useHistory.ts'
+import { t, type MessageKey } from '../i18n/index.ts'
 
 export function useFileDraft(host: Host) {
   const storage = drafts(host)
-  const saved = shallowRef('本機草稿')
+  const saved = shallowRef<MessageKey>('draft.local')
   const local = host.id === 'local'
   const filename = shallowRef('composition.yaml')
   const initial = shallowRef(host.source!)
@@ -20,13 +21,13 @@ export function useFileDraft(host: Host) {
       initial.value = file.text
       if (!file.dirty) baseline.value = file.text
     } else initial.value = raw
-  } catch { saved.value = '讀取失敗' }
+  } catch { saved.value = 'draft.readFailed' }
   const { source, selected, history, future, record, travel } = useHistory(initial.value)
   const dirty = computed(() => local && source.value !== baseline.value)
   const saveFailed = shallowRef(false)
   const atRisk = computed(() => local && (dirty.value || saveFailed.value))
   function canLeave() {
-    return !atRisk.value || window.confirm('目前的變更尚未匯出或草稿儲存失敗。確定要繼續嗎？')
+    return !atRisk.value || window.confirm(t('draft.confirmLeave'))
   }
   function beforeUnload(event: BeforeUnloadEvent) {
     event.preventDefault()
@@ -59,10 +60,10 @@ export function useFileDraft(host: Host) {
   function save() {
     try {
       storage.save(local ? fileDraft(filename.value, source.value, dirty.value) : source.value)
-      saved.value = '已存本機'
+      saved.value = 'draft.saved'
       saveFailed.value = false
     } catch {
-      saved.value = '儲存失敗，請重試'
+      saved.value = 'draft.saveFailed'
       saveFailed.value = true
     }
   }
@@ -87,7 +88,7 @@ export function useFileDraft(host: Host) {
       else source.value = text
       fileVersion.value++
     } catch (error) {
-      if (token === request) note.value = '匯入失敗，請確認為 UTF-8 Boxer YAML。' + String(error)
+      if (token === request) note.value = t('draft.importFailed', { error: String(error) })
     }
   }
   function download() {

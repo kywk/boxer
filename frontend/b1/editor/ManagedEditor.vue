@@ -7,6 +7,8 @@ import { useDeployment } from './useDeployment'
 import Editor from '../prototype/Editor.vue'
 import { downloadYaml } from '../prototype/localFile'
 import type { Host } from '../manager/hosts'
+import LocaleSelect from '../i18n/LocaleSelect.vue'
+import { t, type MessageKey } from '../i18n'
 
 const host = shallowRef<Host>()
 const params = new URLSearchParams(location.search)
@@ -39,12 +41,12 @@ const { job, locked, pending } = deployment
 const dirty = computed(() => source.value !== (draft.value?.sourceYaml ?? snapshot.value?.sourceYaml ?? ''))
 const stale = computed(() => !!draft.value && draft.value.baseRevision !== snapshot.value?.baseRevision)
 const expired = computed(() => !(Date.parse(preview.value?.expiresAt ?? '') > now.value))
-const restrictions: Record<string, string> = {
-  DEPLOYMENT_PENDING: '部署尚未完成，請更新作業狀態',
-  ROLE: '角色僅可檢視', UNSUPPORTED_SCOPE: '實例範圍不支援', TARGET_UNSUPPORTED: '目標需由部署管線處理',
-  NO_WRITE_PROOF: '缺少安全寫入證明', UNVERIFIED_SOURCE: '來源未核對', INVALID_BASE: '基準無效',
-  DEPENDENCY_DENIED: '相依服務未獲授權', REMOTE_DRIFT: '線上設定已變更',
-}
+const restrictions = ['DEPLOYMENT_PENDING', 'ROLE', 'UNSUPPORTED_SCOPE', 'TARGET_UNSUPPORTED', 'NO_WRITE_PROOF',
+  'UNVERIFIED_SOURCE', 'INVALID_BASE', 'DEPENDENCY_DENIED', 'REMOTE_DRIFT']
+const restriction = (code: string) => restrictions.includes(code) ? t(`managed.r.${code}` as MessageKey) : code
+const readOnlyReasons = () => snapshot.value!.restrictions.map(restriction).join(t('managed.listSep')) || t('managed.noWrite')
+const jobState = (status: string) =>
+  t(status === 'ACTIVE' ? 'managed.active' : status === 'FAILED' ? 'managed.failed' : 'managed.notConfirmed')
 function can(action: string) {
   const s = snapshot.value
   return !!s?.capabilities.includes(action) && (action === 'export' ||
@@ -64,19 +66,19 @@ async function run(action: () => Promise<void>) {
   } catch (e) {
     resetPreview()
     if (e instanceof ApiError && [401, 403, 412].includes(e.status)) denied.value = true
-    error.value = e instanceof Error ? e.message : '請求失敗'
+    error.value = e instanceof Error ? e.message : t('managed.requestFailed')
   } finally {
     busy.value = false
   }
 }
 async function load() {
-  if (window !== window.top) throw new Error('受管編輯器僅支援全頁開啟')
-  if (fromManager && !(workspace && instance && target && route)) throw new Error('Manager 定位資訊不完整')
+  if (window !== window.top) throw new Error(t('managed.topOnly'))
+  if (fromManager && !(workspace && instance && target && route)) throw new Error(t('managed.incompleteLocation'))
   if (!workspace && !instance && !target && !route) {
     workspaces.value = await request<Workspace[]>('')
     return
   }
-  if (!workspace || (!!target !== !!instance) || (route && !instance)) throw new Error('缺少實例定位資訊')
+  if (!workspace || (!!target !== !!instance) || (route && !instance)) throw new Error(t('managed.missingLocation'))
   const scope = '/' + segment(workspace)
   if (!instance || !target) {
     bindings.value = (await request<Binding[]>(scope + '/flows')).filter(b => b.targetId && b.instanceId && b.routeId)
@@ -161,95 +163,96 @@ onUnmounted(() => {
 <template>
   <main class="bx">
     <header>
-      <strong class="brand">Boxer · 受管編輯器</strong>
-      <a v-if="!fromManager" href="?mode=managed">工作區</a>
+      <strong class="brand">{{ t('managed.brand') }}</strong>
+      <a v-if="!fromManager" href="?mode=managed">{{ t('managed.workspaces') }}</a>
       <a v-if="workspace && !fromManager" :href="'?mode=managed&workspaceId=' + encodeURIComponent(workspace)">{{ workspace }}</a>
       <span v-if="fromManager">{{ workspace }}</span>
       <span class="fill"></span>
-      <button v-if="fromManager" :disabled="busy" @click="closePage">關閉並返回原實例</button>
-      <small v-if="fromManager">若無法自動關閉，請手動關閉此分頁。</small>
-      <span role="status">{{ busy ? '處理中…' : '' }}</span>
-      <a v-if="error.startsWith('401')" href="/api/v1/auth/login" target="_blank" rel="noopener">登入後重新載入</a>
+      <button v-if="fromManager" :disabled="busy" @click="closePage">{{ t('managed.closeAndReturn') }}</button>
+      <small v-if="fromManager">{{ t('managed.closeHint') }}</small>
+      <span role="status">{{ busy ? t('managed.busy') : '' }}</span>
+      <LocaleSelect />
+      <a v-if="error.startsWith('401')" href="/api/v1/auth/login" target="_blank" rel="noopener">{{ t('managed.signIn') }}</a>
     </header>
     <div class="content">
       <p v-if="error" class="bad" role="alert">{{ error }}</p>
       <template v-if="!snapshot && !busy && !error">
-        <h2>{{ workspace ? '選擇受管實例' : '選擇工作區' }}</h2>
+        <h2>{{ workspace ? t('managed.chooseInstance') : t('managed.chooseWorkspace') }}</h2>
         <p v-for="w in workspaces" :key="w.id">
           <a :href="'?mode=managed&workspaceId=' + encodeURIComponent(w.id)">{{ w.name }} · {{ w.role }}</a>
         </p>
         <p v-for="b in bindings" :key="b.flowId"><a :href="link(b)">{{ b.targetId }} / {{ b.flowId }} · {{ b.instanceId }}</a></p>
-        <p v-if="!bindings.length && !workspaces.length">沒有可用項目</p>
+        <p v-if="!bindings.length && !workspaces.length">{{ t('managed.empty') }}</p>
       </template>
       <template v-if="snapshot">
         <h2>{{ snapshot.targetId }} / {{ snapshot.flowId }} · {{ snapshot.mode }}</h2>
-        <p>實例 {{ instance }}　Route {{ snapshot.routeId }}</p>
-        <p>線上版本 {{ snapshot.baseRevision }}　環境 {{ snapshot.environmentVersion }}　權限 {{ snapshot.capabilities.join('、') }}</p>
-        <p v-if="!can('draft')" class="bad">唯讀 · {{ snapshot.restrictions.map(r => restrictions[r] ?? r).join('、') || '缺少寫入權限或須重新載入' }}</p>
+        <p>{{ t('managed.instanceRoute',{instance:instance ?? '',route:snapshot.routeId}) }}</p>
+        <p>{{ t('managed.versions',{revision:snapshot.baseRevision,env:snapshot.environmentVersion,caps:snapshot.capabilities.join(t('managed.listSep'))}) }}</p>
+        <p v-if="!can('draft')" class="bad">{{ t('managed.readOnly',{reasons:readOnlyReasons()}) }}</p>
         <div>
-          <h3>共用草稿 · {{ draft?.draftVersion ?? '尚未建立' }} {{ dirty ? '（未儲存）' : '' }}</h3>
-            <p v-if="stale" class="bad">草稿基於 {{ draft?.baseRevision }}，請比對線上來源再儲存。</p>
-            <details v-if="snapshot.sourceYaml"><summary>比對線上來源</summary><pre>{{ snapshot.sourceYaml }}</pre></details>
-            <p v-if="!draft && !snapshot.sourceYaml">服務未提供來源</p>
+          <h3>{{ t('managed.sharedDraft',{version:draft?.draftVersion ?? t('managed.notCreated'),state:dirty ? t('managed.unsavedSuffix') : ''}) }}</h3>
+            <p v-if="stale" class="bad">{{ t('managed.staleDraft',{revision:draft?.baseRevision ?? ''}) }}</p>
+            <details v-if="snapshot.sourceYaml"><summary>{{ t('managed.compareLive') }}</summary><pre>{{ snapshot.sourceYaml }}</pre></details>
+            <p v-if="!draft && !snapshot.sourceYaml">{{ t('managed.noSource') }}</p>
             <Editor v-if="host" :host="host" :inert="busy || !!revision">
-              <template #identity><b>{{ snapshot.flowId }} · {{ dirty ? '未儲存' : '受管來源' }}</b></template>
+              <template #identity><b>{{ snapshot.flowId }} · {{ dirty ? t('managed.unsaved') : t('managed.managedSource') }}</b></template>
             </Editor>
             <div class="actions">
-              <button :disabled="!can('export') || !source" @click="downloadYaml('composition.yaml', source)">匯出 YAML</button>
-              <button :disabled="busy || !!revision || !can('draft') || !source || (!!draft && !dirty && !stale)" @click="run(save)">儲存草稿</button>
+              <button :disabled="!can('export') || !source" @click="downloadYaml('composition.yaml', source)">{{ t('common.exportYaml') }}</button>
+              <button :disabled="busy || !!revision || !can('draft') || !source || (!!draft && !dirty && !stale)" @click="run(save)">{{ t('editor.saveDraft') }}</button>
             </div>
             <pre v-if="draft?.diagnostics?.length">{{ draft.diagnostics }}</pre>
         </div>
         <div class="columns">
           <section>
-            <h3>驗證與發布</h3>
-            <p>僅允許修改既有 jq 程式與 response 狀態碼。回復歷史版本不會覆寫草稿。</p>
+            <h3>{{ t('managed.validatePublish') }}</h3>
+            <p>{{ t('managed.scopeNote') }}</p>
             <div class="actions">
-              <select v-model="revision" aria-label="驗證來源" :disabled="busy" @change="resetPreview">
-                <option value="">共用草稿</option>
+              <select v-model="revision" :aria-label="t('managed.validateSource')" :disabled="busy" @change="resetPreview">
+                <option value="">{{ t('managed.sharedDraftOption') }}</option>
                 <option v-for="r in revisions" :key="r.revisionId" :value="r.revisionId">{{ r.revisionId }} · {{ r.actor }} · {{ r.recordedAt }}</option>
               </select>
-              <button :disabled="busy || locked || !can('validate') || (!revision && (!draft || dirty || stale))" @click="run(validate)">驗證差異</button>
+              <button :disabled="busy || locked || !can('validate') || (!revision && (!draft || dirty || stale))" @click="run(validate)">{{ t('managed.validateDiff') }}</button>
             </div>
             <template v-if="preview">
-              <p>產物 {{ preview.artifactHash ?? '未產生' }}</p>
+              <p>{{ t('managed.artifact',{hash:preview.artifactHash ?? t('managed.notGenerated')}) }}</p>
               <pre v-if="preview.issues?.length">{{ preview.issues }}</pre>
-              <details v-if="preview.tests"><summary>測試結果</summary><pre>{{ preview.tests }}</pre></details>
+              <details v-if="preview.tests"><summary>{{ t('managed.testResults') }}</summary><pre>{{ preview.tests }}</pre></details>
               <div v-for="d in preview.diff" :key="d.nodeId + ':' + d.field">
                 <b>{{ d.nodeId }} · {{ d.field }}</b>
                 <pre class="before">− {{ d.before }}</pre><pre class="after">+ {{ d.after }}</pre>
               </div>
-              <p v-if="!preview.publishable || !preview.previewId || !preview.diff?.length">無可發布差異</p>
-              <p v-else-if="expired">預覽已過期，請重新驗證。</p>
-              <p v-else-if="!can('publish')">需要發布權限</p>
+              <p v-if="!preview.publishable || !preview.previewId || !preview.diff?.length">{{ t('managed.nothingToPublish') }}</p>
+              <p v-else-if="expired">{{ t('managed.previewExpired') }}</p>
+              <p v-else-if="!can('publish')">{{ t('managed.needPublish') }}</p>
               <template v-else>
-                <p>有效至 {{ preview.expiresAt }}</p>
-                <label><input v-model="confirmed" type="checkbox"> 已確認 {{ revision || draft?.draftVersion }} 的差異</label>
+                <p>{{ t('managed.validUntil',{time:preview.expiresAt ?? ''}) }}</p>
+                <label><input v-model="confirmed" type="checkbox"> {{ t('managed.confirmDiff',{version:revision || draft?.draftVersion || ''}) }}</label>
                 <div class="actions">
-                  <input v-model.trim="reason" aria-label="發布原因" placeholder="發布原因">
-                  <button class="primary" :disabled="busy || locked || !confirmed || !reason" @click="run(() => send('publish'))">排入部署</button>
+                  <input v-model.trim="reason" :aria-label="t('managed.publishReason')" :placeholder="t('managed.publishReason')">
+                  <button class="primary" :disabled="busy || locked || !confirmed || !reason" @click="run(() => send('publish'))">{{ t('managed.queue') }}</button>
                 </div>
               </template>
             </template>
           </section>
           <section>
-            <h3>部署追蹤</h3>
+            <h3>{{ t('managed.tracking') }}</h3>
             <div class="actions">
-              <input v-model.trim="jobId" aria-label="部署 ID" placeholder="部署 ID" :disabled="busy || locked">
-              <button :disabled="busy || !!pending || !jobId" @click="run(() => deployment.refresh(snapshot!, jobId))">更新狀態</button>
+              <input v-model.trim="jobId" :aria-label="t('managed.deploymentId')" :placeholder="t('managed.deploymentId')" :disabled="busy || locked">
+              <button :disabled="busy || !!pending || !jobId" @click="run(() => deployment.refresh(snapshot!, jobId))">{{ t('managed.refresh') }}</button>
             </div>
             <template v-if="pending">
-              <p class="bad">回應未確認，已暫停新發布。</p>
-              <button :disabled="busy || denied" @click="run(() => send('retry'))">同鍵重試原請求</button>
+              <p class="bad">{{ t('managed.unconfirmed') }}</p>
+              <button :disabled="busy || denied" @click="run(() => send('retry'))">{{ t('managed.retrySame') }}</button>
             </template>
             <template v-if="job">
-              <p role="status">{{ job.status }} · {{ job.status === 'ACTIVE' ? '已生效，請重新載入基準' : job.status === 'FAILED' ? '部署失敗' : '尚未確認全節點生效' }}</p>
+              <p role="status">{{ job.status }} · {{ jobState(job.status) }}</p>
               <pre>{{ job }}</pre>
               <template v-if="['UNKNOWN', 'PARTIAL'].includes(job.status)">
-                <p class="bad">已凍結發布。查證只讀回狀態，不重送外掛修改。</p>
+                <p class="bad">{{ t('managed.frozen') }}</p>
                 <div class="actions">
-                  <input v-model.trim="reconcileReason" aria-label="查證原因" placeholder="查證原因">
-                  <button :disabled="busy || denied || !job.actions?.includes('reconcile') || !reconcileReason || !!pending" @click="run(() => send('reconcile'))">重新查證</button>
+                  <input v-model.trim="reconcileReason" :aria-label="t('managed.reconcileReason')" :placeholder="t('managed.reconcileReason')">
+                  <button :disabled="busy || denied || !job.actions?.includes('reconcile') || !reconcileReason || !!pending" @click="run(() => send('reconcile'))">{{ t('managed.reconcile') }}</button>
                 </div>
               </template>
             </template>

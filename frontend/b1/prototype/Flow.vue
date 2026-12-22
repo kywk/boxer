@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, useTemplateRef, nextTick, onMounted } from 'vue'
 import { output, library, targets, names, rows, type Graph, type Kind, type Point, type Step } from './document'
+import { t } from '../i18n'
 
 const {graph,locked} = defineProps<{graph:Graph, marks?:string[], locked:boolean, pinned:boolean, status:Record<string,string>}>()
 const selected = defineModel<string>({required:true})
@@ -10,7 +11,8 @@ const diagram = useTemplateRef('diagram')
 const zoom = shallowRef(1)
 const custom=shallowRef('')
 const pending = shallowRef('')
-const filter = shallowRef('全部')
+const filters = ['all','data','control','related'] as const
+const filter = shallowRef<typeof filters[number]>('all')
 const moving = shallowRef<{id:string,p:Point}>()
 const folded = shallowRef(new Set<string>())
 const point = (id:string) => moving.value?.id===id ? moving.value.p : graph.positions.get(id)!
@@ -18,8 +20,8 @@ const size = computed(() => ({
   width: Math.max(360,...graph.nodes.map(n => point(n.id).x+250)),
   height: Math.max(320,...graph.nodes.map(n => point(n.id).y+180+34*rows(n))),
 }))
-const visible = computed(() => graph.edges.filter(e => filter.value==='全部' ||
-  (filter.value==='相關' ? [e.from,e.to].includes(selected.value) : e.control ? filter.value==='控制':filter.value==='資料')))
+const visible = computed(() => graph.edges.filter(e => filter.value==='all' ||
+  (filter.value==='related' ? [e.from,e.to].includes(selected.value) : e.control ? filter.value==='control':filter.value==='data')))
 function curve(e:Graph['edges'][number]) {
   const a=point(e.from), b=point(e.to)
   const n=graph.nodes.find(n=>n.id===e.to)!
@@ -65,7 +67,7 @@ function connect(n:Step,key:string,ref=pending.value) {
   try {
     const source = graph.nodes.find(s=>s.id===key)
     const value=ref || (n.inputs?.[key]?null:source?output(source):'')
-    if (value==='') throw Error('請先選擇來源 Port')
+    if (value==='') throw Error(t('flow.needPort'))
     emit('change',graph.map(n.id,key,value),n.id)
   } catch (err) { emit('error',String(err)) }
   pending.value=''
@@ -78,7 +80,7 @@ function connectChoice(n:Step,i:number,ref=pending.value) {
   pending.value=''
 }
 function choose(n:Step) {
-  const target=graph.nodes.find(t=>t.id===selected.value)
+  const target=graph.nodes.find(node=>node.id===selected.value)
   if (target && target.inputs?.[n.id]===null) connect(target,n.id,output(n))
   else pending.value=pending.value===output(n)?'':output(n)
 }
@@ -100,25 +102,25 @@ defineExpose({add,reveal,fit})
     <div class="tools">
       <button v-for="kind in (['call','jq','response'] as const)" :key="kind" :disabled="locked" :draggable="!locked"
         @dragstart="$event.dataTransfer?.setData('boxer/kind',kind)" @click="add(kind)">＋ {{ names[kind] }}</button>
-      <select aria-label="新增流程控制" :disabled="locked" @change="add(($event.target as HTMLSelectElement).value); ($event.target as HTMLSelectElement).selectedIndex=0">
-        <option disabled selected>＋ 流程控制</option>
+      <select :aria-label="t('flow.addControl')" :disabled="locked" @change="add(($event.target as HTMLSelectElement).value); ($event.target as HTMLSelectElement).selectedIndex=0">
+        <option disabled selected>{{ t('flow.controlOption') }}</option>
         <option v-for="kind in (['branch','switch','merge'] as const)" :value="kind">{{ names[kind] }}</option>
       </select>
       <details class="custom">
-        <summary>其他類型</summary>
+        <summary>{{ t('flow.otherTypes') }}</summary>
         <form @submit.prevent="add(custom.trim())">
-          <input v-model="custom" required aria-label="節點類型" placeholder="type">
-          <button :disabled="locked">新增</button>
+          <input v-model="custom" required :aria-label="t('flow.nodeType')" placeholder="type">
+          <button :disabled="locked">{{ t('common.add') }}</button>
         </form>
       </details>
       <span class="fill"/>
-      <button aria-label="縮小" @click="zoom=Math.max(.2,zoom-.1)">−</button>
+      <button :aria-label="t('flow.zoomOut')" @click="zoom=Math.max(.2,zoom-.1)">−</button>
       <button @click="zoom=1">{{ Math.round(zoom*100) }}%</button>
-      <button aria-label="放大" @click="zoom=Math.min(2,zoom+.1)">＋</button>
-      <button @click="fit">全圖</button>
-      <select aria-label="連線篩選" v-model="filter"><option v-for="f in ['全部','資料','控制','相關']">{{ f }}</option></select>
+      <button :aria-label="t('flow.zoomIn')" @click="zoom=Math.min(2,zoom+.1)">＋</button>
+      <button @click="fit">{{ t('flow.fit') }}</button>
+      <select :aria-label="t('flow.edgeFilter')" v-model="filter"><option v-for="f in filters" :key="f" :value="f">{{ t(`flow.filter.${f}`) }}</option></select>
     </div>
-    <small class="hint" role="status">{{ pending ? pending+' → 選取輸入或按 Esc 取消' : '拖曳標題移動 · 拖曳或點選 Port 連線 · 拖曳空白處平移' }}</small>
+    <small class="hint" role="status">{{ pending ? t('flow.pendingHint',{port:pending}) : t('flow.hint') }}</small>
     <div class="scroll" ref="scroll" @dragover.prevent @drop.prevent="add($event.dataTransfer?.getData('boxer/kind') as Kind,$event)">
       <div class="diagram" ref="diagram" :style="{zoom,width:size.width+'px',height:size.height+'px'}" @pointerdown.self="drag($event)">
         <svg :width="size.width" :height="size.height" aria-hidden="true">
@@ -128,24 +130,24 @@ defineExpose({add,reveal,fit})
           :class="{chosen:selected===n.id,transform:n.type==='jq',result:n.type==='response'}"
           :style="{left:point(n.id).x+'px',top:point(n.id).y+'px'}">
           <div class="heading">
-            <input v-if="marks" type="checkbox" :aria-label="'多選 '+n.id" :checked="marks.includes(n.id)" @change="emit('toggle',n.id)">
+            <input v-if="marks" type="checkbox" :aria-label="t('flow.multiSelect',{id:n.id})" :checked="marks.includes(n.id)" @change="emit('toggle',n.id)">
             <button class="title" :title="n.id" @pointerdown="drag($event,n.id)" @click="selected=n.id">{{ n.id }}</button>
-            <button :aria-label="'折疊 '+n.id" @click="folded=new Set(folded.has(n.id)?[...folded].filter(id=>id!==n.id):[...folded,n.id])">{{ folded.has(n.id)?'＋':'−' }}</button>
+            <button :aria-label="t('flow.fold',{id:n.id})" @click="folded=new Set(folded.has(n.id)?[...folded].filter(id=>id!==n.id):[...folded,n.id])">{{ folded.has(n.id)?'＋':'−' }}</button>
           </div>
           <template v-if="!folded.has(n.id)">
             <small>{{ n.method || names[n.type as Kind] || n.type }} · {{ n.service || n.status || n.path || n.mode || n.jq || 'JSON' }}</small>
             <button class="port" :disabled="locked" :draggable="!locked" :aria-pressed="pending===output(n)"
               @dragstart="pending=output(n); $event.dataTransfer?.setData('text/plain',pending)" @dragend="pending=''" @click="choose(n)">⠿ {{ output(n) }} ●</button>
-            <button v-for="(ref,key) in n.inputs" :key="key" class="target" :disabled="locked" :title="String(ref??'待對應')"
+            <button v-for="(ref,key) in n.inputs" :key="key" class="target" :disabled="locked" :title="String(ref??t('flow.unmapped'))"
               :class="{hover:pending && !pending.startsWith(n.id+'.') && pending!==n.id,bad:!ref}"
               @dragover.prevent @drop.prevent.stop="connect(n,String(key),$event.dataTransfer?.getData('text/plain'))"
-              @click="connect(n,String(key))">{{ ref?'●':'＋' }} {{ key }} · {{ ref || '待對應' }}</button>
+              @click="connect(n,String(key))">{{ ref?'●':'＋' }} {{ key }} · {{ ref || t('flow.unmapped') }}</button>
             <button v-for="(target,i) in targets(n)" :key="i" class="target choice" :disabled="locked" :title="target.ref"
               @dragover.prevent @drop.prevent="connectChoice(n,i,$event.dataTransfer?.getData('text/plain'))"
-              @click="connectChoice(n,i)"><b>{{ target.label }}</b> · {{ target.ref || '選擇來源' }}</button>
+              @click="connectChoice(n,i)"><b>{{ target.label }}</b> · {{ target.ref || t('flow.chooseSource') }}</button>
             <button v-if="pending && pending!==output(n) && !(n.type==='merge' && n.mode!=='named')" class="target" :disabled="locked"
-              @dragover.prevent @drop.prevent.stop="connect(n,pending.split('.')[0])" @click="connect(n,pending.split('.')[0])">＋ 新輸入</button>
-            <small>{{ pinned && n===graph.nodes.find(s=>s.type==='call')?'⚑ 示範 Pin':status[n.id] || '待執行' }}</small>
+              @dragover.prevent @drop.prevent.stop="connect(n,pending.split('.')[0])" @click="connect(n,pending.split('.')[0])">{{ t('flow.newInput') }}</button>
+            <small>{{ pinned && n===graph.nodes.find(s=>s.type==='call')?t('flow.demoPin'):status[n.id] || t('editor.pending') }}</small>
           </template>
         </article>
       </div>

@@ -1,6 +1,7 @@
 import { computed, shallowRef, watch, type ComputedRef } from 'vue'
 import type { Graph } from './document.ts'
 import { simulate } from './trace.ts'
+import { t } from '../i18n/index.ts'
 
 export function useSimulationTrace(graph: ComputedRef<Graph>, blocked: ComputedRef<boolean>, issue: () => string | undefined) {
   const breakpoint = shallowRef('')
@@ -15,7 +16,7 @@ export function useSimulationTrace(graph: ComputedRef<Graph>, blocked: ComputedR
   const stale = computed(() => !!events.value.length && signature.value !== lastRun.value)
   const status = computed(() => {
     const result: Record<string,string> = Object.create(null)
-    for (const row of events.value) result[row.node] = '示範 · ' + row.label + ' · ' + row.duration + ' ms'
+    for (const row of events.value) result[row.node] = t('trace.status', { label: row.label, duration: row.duration })
     return stale.value ? {} : result
   })
   function run(step: boolean) {

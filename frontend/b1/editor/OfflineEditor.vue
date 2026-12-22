@@ -2,6 +2,8 @@
 import { computed, shallowRef, useTemplateRef } from 'vue'
 import Editor from '../prototype/Editor.vue'
 import sample from '../prototype/example.yaml?raw'
+import LocaleSelect from '../i18n/LocaleSelect.vue'
+import { t } from '../i18n'
 
 const project = shallowRef('default')
 const requested = shallowRef(project.value)
@@ -20,11 +22,12 @@ function switchProject() {
 <template>
   <main class="bx">
     <header>
-      <strong class="brand">Boxer · 離線</strong>
-      <b>目前專案 {{ project }}</b>
-      <input v-model.trim="requested" maxlength="64" aria-label="專案名稱" @keydown.enter="switchProject">
-      <button :disabled="!requested || requested === project" @click="switchProject">開啟或建立</button>
-      <small>同名專案會還原本機流程。匯入流程或切換專案會重設環境與測資，請先匯出。僅使用合成資料。</small>
+      <strong class="brand">{{ t('offline.brand') }}</strong>
+      <b>{{ t('offline.current',{project}) }}</b>
+      <input v-model.trim="requested" maxlength="64" :aria-label="t('offline.projectName')" @keydown.enter="switchProject">
+      <button :disabled="!requested || requested === project" @click="switchProject">{{ t('offline.open') }}</button>
+      <small>{{ t('offline.notice') }}</small>
+      <LocaleSelect />
     </header>
     <Editor ref="editor" :key="project" :host="host"/>
   </main>

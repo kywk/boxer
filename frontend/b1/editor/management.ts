@@ -1,3 +1,5 @@
+import { t } from '../i18n/index.ts'
+
 export type Workspace = { id: string; name: string; role: string }
 export type Binding = { targetId: string; instanceId: string; routeId: string; flowId: string }
 export type Snapshot = Binding & {
@@ -13,28 +15,26 @@ export type Preview = {
 }
 export type Job = { deploymentId: string; status: string; flowId?: string; targetId?: string; instanceId?: string; routeId?: string; actions?: string[] }
 
-const messages: Record<number, string> = {
-  401: '請重新登入', 403: '權限不足或工作階段已失效', 404: '找不到資源或服務尚未開放',
-  409: '預覽或作業衝突', 412: '草稿或基準已變更，請先匯出再重新載入比對',
-  422: '內容不符合契約', 428: '缺少版本條件', 503: '管理服務暫時無法使用',
-}
+const known = [401, 403, 404, 409, 412, 422, 428, 503] as const
+const message = (status: number) =>
+  t((known as readonly number[]).includes(status) ? `api.${status as typeof known[number]}` : 'api.failed')
 export class ApiError extends Error {
   readonly status: number
   constructor(status: number, detail = '') {
-    super([status, messages[status] ?? '管理請求失敗', detail].join(' '))
+    super([status, message(status), detail].join(' '))
     this.status = status
   }
 }
 
 export function segment(id: string) {
-  if (!id || id === '.' || id === '..') throw new Error('識別碼無效')
+  if (!id || id === '.' || id === '..') throw new Error(t('api.invalidId'))
   return encodeURIComponent(id)
 }
 
 export function management() {
   let csrf = ''
   async function request<T>(path: string, body?: object, headers: Record<string, string> = {}) {
-    if (body && !csrf) throw new Error('缺少 CSRF 權杖，請重新登入')
+    if (body && !csrf) throw new Error(t('api.noCsrf'))
     const draft = /^\/[^/]+\/flows\/[^/]+\/draft$/.test(path)
     const response = await fetch('/api/v2/workspaces' + path, {
       mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
@@ -51,7 +51,7 @@ export function management() {
     const data: T = await response.json()
     if (draft || /^\/[^/]+\/targets\/[^/]+\/instances\/[^/]+$/.test(path)) {
       const version = draft ? (data as Draft).draftVersion : (data as Snapshot).baseline
-      if (!version || response.headers.get('ETag') !== '"' + version + '"') throw new Error('無法核對強 ETag')
+      if (!version || response.headers.get('ETag') !== '"' + version + '"') throw new Error(t('api.etag'))
     }
     // Acceptance alone never proves the runtime has switched versions.
     if (response.status === 202 && (data as Job).status === 'ACTIVE') {
@@ -63,7 +63,7 @@ export function management() {
   async function openInstance(scope: string, target: string, instance: string, route: string | null) {
     const s = await request<Snapshot>(scope + '/targets/' + segment(target) + '/instances/' + segment(instance))
     if (s.targetId !== target || s.instanceId !== instance || !s.routeId || (route && s.routeId !== route)) {
-      throw new Error('無法核對目標、實例或 Route')
+      throw new Error(t('api.instanceMismatch'))
     }
     const flow = scope + '/flows/' + segment(s.flowId)
     let draft: Draft | undefined

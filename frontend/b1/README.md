@@ -2,6 +2,10 @@
 
 [操作指南](../../docs/guides/editor.md) · [Manager 宿主](manager/README.md)
 
+## 介面語系
+
+介面文字集中在 `i18n/`。`en.ts` 是來源字典，`zh-TW.ts` 與 `zh-CN.ts` 須有相同的鍵與 `{name}` 占位符，`check.mjs` 會檢查。元件與模組以 `t('鍵', 參數)` 取字串，切換語系時畫面與 computed 會一起更新。已顯示的錯誤訊息維持產生當下的語言。語系依序取自網址 `?lang=`、localStorage `boxer:locale`、瀏覽器語言，最後用英文。
+
 ## 獨立離線 Editor
 
 在保留相鄰 `contracts/` 的隔離建置副本中，沿用發行流程的 Go、npm 離線快取與暫存目錄。從 `frontend/b1` 執行下列命令。

@@ -10,6 +10,42 @@ import { fileDraft, readLabFile, readYaml, restoreFile } from './prototype/local
 import { inspect } from './prototype/document.ts'
 import { useHistory } from './prototype/useHistory.ts'
 import { simulate } from './prototype/trace.ts'
+import { catalogs, locale, resolveLocale, t } from './i18n/index.ts'
+
+// Existing assertions match Traditional Chinese messages. Locale-specific checks set their own locale.
+locale.value = 'zh-TW'
+
+test('語系 · 三份字典鍵值與占位符一致，且無空字串', () => {
+  const placeholders = text => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort().join()
+  const keys = Object.keys(catalogs.en).sort()
+  for (const [id, catalog] of Object.entries(catalogs)) {
+    assert.deepEqual(Object.keys(catalog).sort(), keys, id)
+    for (const key of keys) {
+      assert.ok(catalog[key].trim(), id + ' ' + key)
+      assert.equal(placeholders(catalog[key]), placeholders(catalogs.en[key]), id + ' ' + key)
+    }
+  }
+})
+
+test('語系 · 偏好解析與切換後訊息', t2 => {
+  t2.after(() => { locale.value = 'zh-TW' })
+  assert.equal(resolveLocale(['zh-Hant-HK']), 'zh-TW')
+  assert.equal(resolveLocale(['zh-TW']), 'zh-TW')
+  assert.equal(resolveLocale(['zh-Hans-TW']), 'zh-CN')
+  assert.equal(resolveLocale(['zh']), 'zh-CN')
+  assert.equal(resolveLocale(['zh-SG']), 'zh-CN')
+  assert.equal(resolveLocale(['fr', 'ja', 'zh-MO']), 'zh-TW')
+  assert.equal(resolveLocale(['fr', '', null]), 'en')
+  assert.equal(resolveLocale(['en-GB', 'zh-TW']), 'en')
+  const broken = 'broken: ['
+  locale.value = 'en'
+  assert.match(inspect(broken).issue, /^Line 1, column \d+ · /)
+  assert.equal(t('editor.copyCount', { count: 2 }), 'Copy 2')
+  assert.equal(t('editor.copyCount'), 'Copy {count}')
+  locale.value = 'zh-CN'
+  assert.match(inspect(broken).issue, /^第 1 行，第 \d+ 列 · /)
+  assert.throws(() => inspect('spec: {nodes: []}').graph.map('x', 'a', 'b'), /请输入合法字段名称/)
+})
 
 const source = readFileSync(new URL('./prototype/example.yaml', import.meta.url), 'utf8') + '# 保留註解\n'
 

@@ -1,4 +1,5 @@
 import { isMap, isNode, isScalar, parseDocument, visit } from 'yaml'
+import { t } from '../i18n/index.ts'
 
 export type Point = { x: number, y: number }
 export type Step = {
@@ -40,18 +41,18 @@ export function inspect(source: string, arrangeMissing = false) {
     const error = doc.errors[0]
     if (error) {
       const pos = error.linePos?.[0]
-      return { issue: `第 ${pos?.line} 行，第 ${pos?.col} 欄 · ${error.message.split('\n')[0]}`, offset: error.pos[0] }
+      return { issue: t('doc.yamlPos', {line:pos?.line ?? '?', col:pos?.col ?? '?', message:error.message.split('\n')[0]!}), offset: error.pos[0] }
     }
     const data = doc.toJS({ maxAliasCount: 30 })
     const nodes: Step[] = data?.spec?.nodes
-    if (!Array.isArray(nodes)) throw Error('需要 spec.nodes 陣列')
+    if (!Array.isArray(nodes)) throw Error(t('doc.needNodes'))
     const ids = new Set<string>()
     const problems: {id:string, field:string, message:string}[] = []
     const edges: {from:string, to:string, key:string, control:boolean, target?:number}[] = []
     const positions = new Map<string,Point>()
     nodes.forEach((node,i) => {
       if (!node || typeof node.id !== 'string' || !validId(node.id) || ids.has(node.id) ||
-        typeof node.type !== 'string') throw Error(`節點 #${i+1} 需要唯一合法 id 與 type`)
+        typeof node.type !== 'string') throw Error(t('doc.nodeId',{index:i+1}))
       ids.add(node.id)
       const p = data.editor?.positions?.[node.id]
       positions.set(node.id, Number.isFinite(p?.x) && Number.isFinite(p?.y) ? p :
@@ -63,24 +64,24 @@ export function inspect(source: string, arrangeMissing = false) {
       return isNode(node) ? node.range?.[0] ?? 0 : 0
     }
     for (const n of nodes) {
-      if (n.inputs!=null && (typeof n.inputs!=='object'||Array.isArray(n.inputs))) throw Error(n.id+' 的 inputs 需要鍵值對')
-      if (n.dependsOn!=null && !Array.isArray(n.dependsOn)) throw Error(n.id+' 的 dependsOn 需要陣列')
+      if (n.inputs!=null && (typeof n.inputs!=='object'||Array.isArray(n.inputs))) throw Error(t('doc.inputsMap',{id:n.id}))
+      if (n.dependsOn!=null && !Array.isArray(n.dependsOn)) throw Error(t('doc.dependsOnArray',{id:n.id}))
       const problem = (field:string,message:string) => problems.push({id:n.id,field,message})
-      if (n.type === 'call' && (!n.service || !n.method || !n.path)) problem('service','請填寫服務、方法與路徑')
-      if (['jq','branch','switch'].includes(n.type) && !n.jq?.trim()) problem('jq','缺少 jq')
+      if (n.type === 'call' && (!n.service || !n.method || !n.path)) problem('service',t('doc.callFields'))
+      if (['jq','branch','switch'].includes(n.type) && !n.jq?.trim()) problem('jq',t('doc.missingJq'))
       if(n.type==='switch' && (!n.cases || typeof n.cases!=='object' || Array.isArray(n.cases) || !Object.keys(n.cases).length))
-        problem('cases','需要至少一個 Case')
+        problem('cases',t('doc.needCase'))
       if(n.type==='merge'){
-        if(!['named','object','array','byKey'].includes(n.mode??'')) problem('mode','請選擇合併模式')
+        if(!['named','object','array','byKey'].includes(n.mode??'')) problem('mode',t('doc.mergeMode'))
         if(n.mode==='named' ? !Object.keys(n.inputs??{}).length || n.branches : !n.branches?.length || Object.keys(n.inputs??{}).length)
-          problem('mode','請核對合併來源')
-        if(n.mode==='byKey'&&!n.key) problem('key','請填寫合併鍵')
+          problem('mode',t('doc.mergeSources'))
+        if(n.mode==='byKey'&&!n.key) problem('key',t('doc.mergeKey'))
       }
-      if (n.type === 'response' && !Object.hasOwn(n.inputs??{},'body')) problem('inputs','缺少 body')
+      if (n.type === 'response' && !Object.hasOwn(n.inputs??{},'body')) problem('inputs',t('doc.missingBody'))
       function link(key:string, ref:unknown, control=false, target?:number) {
         const from = typeof ref === 'string' ? ref.split('.')[0] : ''
         if ((!control || target!==undefined) && (from === 'request'||from==='service_response')) return
-        if (!ids.has(from)) problem(target!==undefined ? String(targets(n)[target].path[0]) : control ? 'after':'inputs', key+' 來源未設定或不存在')
+        if (!ids.has(from)) problem(target!==undefined ? String(targets(n)[target].path[0]) : control ? 'after':'inputs', t('doc.sourceMissing',{key}))
         else edges.push({from,to:n.id,key,control,target})
       }
       for (const [key,ref] of Object.entries(n.inputs ?? {})) link(key,ref)
@@ -94,7 +95,7 @@ export function inspect(source: string, arrangeMissing = false) {
       const ready = nodes.filter(n => !levels.has(n.id) && edges.every(e => e.to !== n.id || levels.has(e.from)))
       if (!ready.length) {
         const id = nodes.find(n => !levels.has(n.id))!.id
-        problems.push({id,field:'inputs',message:'循環相依'})
+        problems.push({id,field:'inputs',message:t('doc.cycle')})
         break
       }
       for (const n of ready) {
@@ -102,7 +103,7 @@ export function inspect(source: string, arrangeMissing = false) {
         order.push(n)
       }
     }
-    if (!nodes.length) problems.push({id:'',field:'nodes',message:'請新增節點'})
+    if (!nodes.length) problems.push({id:'',field:'nodes',message:t('doc.addNode')})
     function edit(change:(copy:ReturnType<typeof doc.clone>)=>void) {
       const copy = doc.clone()
       change(copy)
@@ -132,15 +133,15 @@ export function inspect(source: string, arrangeMissing = false) {
       if (ref) {
         const [from,...parts] = ref.split('.')
         if ((!ids.has(from) && from !== 'request' && from !== 'service_response') || parts.some(p => !p || /\s/.test(p)))
-          throw Error('來源不存在或欄位路徑無效')
+          throw Error(t('doc.invalidRef'))
         const seen = new Set([id])
         for (const node of seen) for (const e of edges) if (e.from === node) seen.add(e.to)
-        if (seen.has(from)) throw Error('拒絕連線，將造成循環相依')
+        if (seen.has(from)) throw Error(t('doc.cycleRejected'))
       }
     }
     function map(id:string,key:string,ref:string|null) {
-      if (!ids.has(id) || !identifier.test(key) || key==='__proto__') throw Error('請輸入合法欄位名稱')
-      if (ref==='') throw Error('請指定來源欄位')
+      if (!ids.has(id) || !identifier.test(key) || key==='__proto__') throw Error(t('doc.invalidField'))
+      if (ref==='') throw Error(t('doc.needSource'))
       validateRef(id,ref)
       return inputs(id,new Map([[key,ref]]))
     }
@@ -166,7 +167,7 @@ export function inspect(source: string, arrangeMissing = false) {
     }
     function add(kind:string,p:Point) {
       let i=1
-      if (!validId(kind)) throw Error('節點類型必須是合法識別碼')
+      if (!validId(kind)) throw Error(t('doc.invalidKind'))
       while (ids.has(kind+i)) i++
       const id = kind+i
       const text = edit(copy => {
@@ -249,7 +250,7 @@ export function inspect(source: string, arrangeMissing = false) {
       }
     }
     function rename(id:string,next:string) {
-      if (!validId(next) || ids.has(next)) throw Error('新 ID 必須唯一，以字母或底線開頭')
+      if (!validId(next) || ids.has(next)) throw Error(t('doc.renameInvalid'))
       const changes:string[] = []
       const warnings:string[] = []
       const text = edit(copy => {
@@ -266,7 +267,7 @@ export function inspect(source: string, arrangeMissing = false) {
             const line = source.slice(0,node.range?.[0]).split('\n').length
             const label = keys.join('.')+' · L'+line
             if (keys.at(-1) === 'jq' && keys.at(-2)!=='cases') {
-              warnings.push(label+' 保留原文，請確認')
+              warnings.push(t('doc.renameKeep',{label}))
               return
             }
             let updated = value

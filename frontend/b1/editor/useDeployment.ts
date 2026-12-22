@@ -1,5 +1,6 @@
 import { computed, shallowRef } from 'vue'
 import { ApiError, segment, type Job, type Snapshot, type management } from './management.ts'
+import { t } from '../i18n/index.ts'
 
 type Submission = { path: string; body: object; key: string; expectedId?: string }
 
@@ -12,7 +13,7 @@ export function useDeployment(request: ReturnType<typeof management>['request'],
     if ('exportOnly' in data || !data.deploymentId || !data.status || (expectedId && data.deploymentId !== expectedId)
       || (['flowId', 'targetId', 'instanceId', 'routeId'] as const).some(key =>
         (detail || key in data) && data[key] !== instance[key])) {
-      throw new Error('部署資料與目前實例不符')
+      throw new Error(t('api.deploymentMismatch'))
     }
     job.value = data
   }

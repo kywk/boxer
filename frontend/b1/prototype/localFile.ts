@@ -1,14 +1,15 @@
 import { parse } from 'yaml'
 import { inspect } from './document.ts'
+import { t } from '../i18n/index.ts'
 
 const maxYamlMiB = 1
 const extension = /\.ya?ml$/i
 
 async function readText(file: File) {
-  if (!extension.test(file.name)) throw Error('請選擇 .yaml 或 .yml 檔案')
-  if (file.size > maxYamlMiB * 1024 * 1024) throw Error(`檔案超過匯入上限 ${maxYamlMiB} MiB`)
+  if (!extension.test(file.name)) throw Error(t('file.chooseYaml'))
+  if (file.size > maxYamlMiB * 1024 * 1024) throw Error(t('file.tooLarge', { size: maxYamlMiB }))
   const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
-  if (!text.trim()) throw Error('檔案沒有內容')
+  if (!text.trim()) throw Error(t('file.empty'))
   return text
 }
 
@@ -33,7 +34,7 @@ export function restoreFile(raw: string, sample: string) {
     const { name, text, dirty } = JSON.parse(raw)
     if (typeof name === 'string' && extension.test(name) && typeof text === 'string' && typeof dirty === 'boolean')
       return { name, text, dirty }
-    throw Error('草稿格式錯誤')
+    throw Error(t('file.badDraft'))
   }
   return { name: 'composition.yaml', text: raw, dirty: raw !== sample }
 }
@@ -45,7 +46,7 @@ export function fileDraft(name: string, text: string, dirty: boolean) {
 export async function readLabFile(file: File, kind: 'Environment' | 'TestSuite') {
   const text = await readText(file)
   const doc = parse(text, { maxAliasCount: 30 })
-  if (doc?.apiVersion !== 'boxer/v1' || doc.kind !== kind) throw Error('需要 boxer/v1 ' + kind)
+  if (doc?.apiVersion !== 'boxer/v1' || doc.kind !== kind) throw Error(t('file.needKind', { kind }))
   const first = doc.spec?.cases?.[0]?.name
   return { text, firstCase: typeof first === 'string' ? first : '' }
 }

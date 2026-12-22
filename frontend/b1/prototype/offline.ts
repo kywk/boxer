@@ -1,4 +1,5 @@
 import { parseDocument } from 'yaml'
+import { t } from '../i18n/index.ts'
 
 export type Pin = { name:string, id:string, samples:unknown[], context:string }
 
@@ -6,12 +7,12 @@ export function fixtures(text:string, name:string, pin?:Pin) {
   const doc = parseDocument(text)
   if (doc.errors.length) throw doc.errors[0]
   const cases = doc.toJS({maxAliasCount:50})?.spec?.cases
-  if (!Array.isArray(cases)) throw Error('缺少 spec.cases')
+  if (!Array.isArray(cases)) throw Error(t('fixture.needCases'))
   const index = cases.findIndex(c=>c?.name===name)
-  if (index<0 || !name) throw Error('找不到指定案例')
+  if (index<0 || !name) throw Error(t('fixture.caseNotFound'))
   const mocks = cases[index].mocks
   if (pin) {
-    if (pin.name!==name || !Array.isArray(mocks?.[pin.id])) throw Error('Pin 來源已變更，請解除 Pin')
+    if (pin.name!==name || !Array.isArray(mocks?.[pin.id])) throw Error(t('fixture.pinChanged'))
     doc.setIn(['spec','cases',index,'mocks',pin.id],pin.samples)
     mocks[pin.id]=pin.samples
   }
@@ -28,7 +29,7 @@ export function sampleInputs(inputs:Record<string,string|null>, mocks:Record<str
     }
     const match = path?.match(/^(.+)\.body$/)
     const first = match && mocks?.[match[1]]?.[0]
-    if (!first || typeof first!=='object' || !('body' in first)) throw Error('請手動輸入 '+key+'，無法從首筆 Mock 取得 '+path)
+    if (!first || typeof first!=='object' || !('body' in first)) throw Error(t('fixture.manualInput',{key,path:String(path)}))
     return [key,first.body]
   }))
 }
