@@ -8,6 +8,8 @@
 | [本機 OSS 示範](../../lab/oss/README.md) | 127.0.0.1:39102，使用 boxer 與示範目錄 .env 的 EDITOR_PASSWORD | 預覽並確認後更新指定測試實例 |
 | [受管 Editor](../../frontend/b1/README.md) | 同源站台 `?mode=managed`，以 OIDC 登入並選取工作區 | 共用草稿與部署分開，需通過伺服器檢查 |
 
+介面支援英文、繁體中文與簡體中文。從右上角選單切換，瀏覽器會依來源記住選擇。也可在網址加上 `?lang=en`、`?lang=zh-TW` 或 `?lang=zh-CN`。未指定時依瀏覽器語言，無法對應則用英文。Kong Manager 內的 Editor 沒有選單，依相同規則判斷。Manager 頁面注入的 Boxer 按鈕與狀態列仍為繁體中文。
+
 ## 用 Low-code 畫布組合客戶與保單
 
 ### 1. 匯入三份檔案
