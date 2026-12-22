@@ -1,5 +1,7 @@
 # Boxer 獨立發行規格
 
+[English](scope.en.md)
+
 **平台團隊可在相容的既有 Kong 安裝 Boxer，新使用者可選預建映像，企業可以沿用自己的基底重建。** 三條路徑使用相同外掛、執行契約與驗收案例。作者可以只用離線 Editor 或 CLI，線上管理與 Manager 整合各自選配。
 
 可在內部建置候選套件。公開發行與各環境的驗證狀態見[交接清單](../tracking/handoff/README.md)。

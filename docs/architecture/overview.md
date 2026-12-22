@@ -1,5 +1,7 @@
 # 獨立發行架構與流程
 
+[English](overview.en.md)
+
 [規格](../requirements/scope.md) · [安裝契約](../guides/installation.md) · [管理契約](management-api.md) · [驗收](../requirements/validation.md)
 
 圖中包含選配平台介面。環境驗證範圍見[交接清單](../tracking/handoff/README.md)。實線代表該路徑的呼叫或產物傳遞，虛線代表可選整合。每個目標只能選一個設定寫入端。

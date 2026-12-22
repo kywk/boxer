@@ -1,6 +1,8 @@
 # 用 Boxer 組合客戶概覽 API
 
-從專案根目錄開始，先用 Mock 查詢客戶 C001 和兩張保單，再用 jq 只留下有效保單。可直接跑 CLI，或跳到[共用 Editor](#共用-editor)操作畫布。兩條本機路徑都不需要 Kong 或 Boxer 管理服務。
+[English](quickstart.en.md)
+
+從隔離副本的專案根目錄開始，先用 Mock 查詢客戶 C001 和兩張保單，再用 jq 只留下有效保單。可直接跑 CLI，或跳到[共用 Editor](#共用-editor)操作畫布。兩條本機路徑都不需要 Kong 或 Boxer 管理服務。
 
 ## 獨立 CLI
 

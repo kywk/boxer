@@ -1,5 +1,7 @@
 # HTTP 本文委派
 
+[English](jq-delegation.en.md)
+
 依 [ADR 0017](../architecture/adr/0017-jq-plugin-selection.md) 與[七欄驗收清單](../research/jq.md)，每份輸入只描述一個 HTTP Route 的有效設定。未委派時略過此命令。流程中間值、具名輸入及 Go 服務仍由原引擎處理。命令不讀取、搬移或執行 workflow 節點。
 
 將下例存成 contracts/delegation.yaml。範例假設已驗證社群外掛的獨立 HTTP/1.1 Route。部署時須以該環境的實際盤點取代範例。

@@ -1,5 +1,7 @@
 # 獨立發行驗收矩陣
 
+[English](validation.en.md)
+
 [需求](scope.md) · [支援範圍](../tracking/handoff/README.md)
 
 ## 判定方式

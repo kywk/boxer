@@ -1,5 +1,7 @@
 # Boxer 名詞表
 
+[English](GLOSSARY.en.md)
+
 | 名稱 | 在 Boxer 中的意思 |
 |---|---|
 | Composition | 描述端點、節點及資料相依的 YAML 來源 |

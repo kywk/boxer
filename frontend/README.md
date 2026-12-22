@@ -6,7 +6,13 @@
 
 Vue 3 + Vue Flow + TypeScript 視覺化流程編輯器。
 
+透過 **Import IR** 匯入[條件分支範例](../docs/architecture/gateway-ir.md#條件分支)，再按 **▶ Test** 開啟右側面板。下圖是執行前的狀態。若手上是客戶概覽的三份 YAML，請到 [Composition 畫布](../docs/guides/editor.md)。
+
+![Gateway IR 的 HTTP Call、VIP 條件分支、Transform 與測試面板](../docs/images/gateway-ir.png)
+
 ## 開發
+
+從隔離副本的 `frontend/` 執行。
 
 ```bash
 npm ci
@@ -14,11 +20,11 @@ npm run dev      # → http://localhost:5173/?prototype
 npm run build    # 生產建置
 ```
 
-開發站台首頁使用受管工作區。開啟 Gateway IR 編輯器時請保留所列的查詢參數。匯出程式碼前請在另一個終端機從 frontend 目錄啟動 codegen 服務。
+開發站台首頁使用受管工作區。開啟 Gateway IR 編輯器時請保留所列的查詢參數。匯出程式碼前請在另一個終端機從 frontend 目錄啟動 [codegen 服務](../codegen/README.md)（Go 1.26.1）。
 
 ```bash
 cd ../codegen
-go run ./cmd/main.go serve
+go run ./cmd serve -addr localhost:8080
 # → http://localhost:8080（前端 vite 自動 proxy /api/codegen）
 ```
 
@@ -48,6 +54,8 @@ go run ./cmd/main.go serve
 6. **Import IR** — 開啟 modal 貼入 IR JSON 載入流程（支援大段 JSON）
 
 ### 程式碼生成
+
+匯出前請查[模板限制](../codegen/README.md)。畫布可描述的重試、備援或多層平行等設定會被獨立模板拒絕。
 
 7. **⚙ Go** — 呼叫 codegen service 生成 Go HTTP handler，可預覽並下載
 8. **⚙ Lua** — 呼叫 codegen service 生成 Kong Plugin Lua，可預覽並下載

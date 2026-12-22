@@ -6,8 +6,8 @@
 
 | `installation.mode` | Gateway 映像 | 套件來源 |
 | --- | --- | --- |
-| `prebuilt` | 整合映像的 驗證過的整合映像 | 映像內的版本目錄 |
-| `init` | 相容的既有 Kong 基底 | 整合映像的 整合映像或具有相同契約的離線套件映像 |
+| `prebuilt` | 驗證過的整合映像 | 映像內的版本目錄 |
+| `init` | 相容的既有 Kong 基底 | 整合映像或具有相同契約的離線套件映像 |
 
 兩種方式均須指定相容矩陣中的外掛、worker 版本及原生平台。`values.yaml` 的 `boxer-local/kong:3.9.1-0.6.0-0.1.0-dev` 是本機候選映像的參考名稱，部署時請換成實際取得的映像。正式部署使用發行清單核准的 `registry/repository@sha256:...` 參照。只有 `imagePullPolicy: Never` 的本機候選允許固定 tag。離線環境事先在所有目標節點載入映像。
 

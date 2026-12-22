@@ -30,4 +30,4 @@ index.html?mode=managed&from=manager&workspaceId=demo&targetId=stage&instanceId=
 
 Editor 僅在頂層視窗載入受管資料，重新查詢實例、核對 Route，使用同源工作階段及回應的 CSRF 標頭。401 時另頁登入後重新載入。勿傳權杖、來源、Admin URL 或返回網址。關閉按鈕僅關閉分頁，原頁重新取得焦點時由 adapter 重讀實例。
 
-共用畫布的編輯只保留在記憶體，按「儲存草稿」才條件寫入 v2。發布以伺服器驗證差異為準。查詢既有作業可另帶 `deploymentId` 或輸入 ID 更新狀態。斷線時留在原頁同鍵重試，UNKNOWN／PARTIAL 僅送查證。部署與查證需 受管部署路由，缺少路由時顯示錯誤，不切回實驗 PATCH。
+共用畫布的編輯只保留在記憶體，按「儲存草稿」才條件寫入 v2。發布以伺服器驗證差異為準。查詢既有作業可另帶 `deploymentId` 或輸入 ID 更新狀態。斷線時留在原頁同鍵重試，UNKNOWN／PARTIAL 僅送查證。部署與查證需受管部署路由，缺少路由時顯示錯誤，不切回實驗 PATCH。

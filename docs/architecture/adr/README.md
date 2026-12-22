@@ -1,6 +1,6 @@
 # 架構決策索引
 
-變更實作前，先核對[系統架構](../overview.md)與[支援範圍](../../requirements/capabilities.md)。
+決策紀錄保留當時的設計方向，部分能力仍待實作或驗收。變更實作前，先核對[系統架構](../overview.md)與[支援範圍](../../requirements/capabilities.md)。
 
 - [兩種執行模式共用一份可攜的 API 組合定義](0012-portable-composition.md)
 - [直接聚合、請求加工與回應加工](0014-composition-lifecycle.md)

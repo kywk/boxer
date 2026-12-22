@@ -1,10 +1,24 @@
 # Boxer
 
-Boxer 讓你用 YAML 或視覺化編輯器定義一支 API，串接多個服務、依條件選擇資料，再用 jq 組成回應。同一份 `boxer/v1` 流程可產生 Go 服務或 Kong 設定。兩個目標的支援範圍見[能力表](docs/requirements/capabilities.md)。
+**English** · [繁體中文](README.zh-TW.md) · [Documentation](docs/README.en.md)
 
-## 先跑一個客戶概覽
+Boxer combines several HTTP APIs into one endpoint. Connect calls in the low-code editor, use jq to shape the response, and test the flow with mock data. The same `boxer/v1` YAML can generate a Go service or a Kong configuration, subject to [target limits](docs/requirements/capabilities.en.md).
 
-在專案根目錄使用 Go 1.23 執行下列命令。首次執行需取得 Go 相依套件。範例使用 Mock，不會連到客戶或保單服務。
+## One request, two services
+
+For `GET /customers/C001/overview`, the customer service returns Alice and the policy service returns two policies. Select `compose` to see how the two response bodies map to jq inputs. The filter keeps only the active policy. The `result` node sends the combined response.
+
+![Boxer Flow view with customer and policies feeding compose, then result. The inspector shows both input mappings.](docs/images/flow.png)
+
+```json
+{"activePolicies":["P001"],"id":"C001","name":"Alice"}
+```
+
+[Start the editor](docs/guides/quickstart.en.md#start-the-editor) · [Follow the illustrated walkthrough](docs/guides/editor.en.md) · [Try conditional branches](docs/guides/editor.en.md#choose-a-branch)
+
+## Run the same example from a terminal
+
+Start at the root of a working copy with Go 1.23 and access to the Go modules on the first run. All upstream calls use mocks.
 
 ```sh
 cd contracts
@@ -12,18 +26,15 @@ d=../docs/composition/examples
 go run ./cmd/boxer simulate "$d/composition.yaml" --env "$d/environment.yaml" --suite "$d/tests.yaml" --case active-only
 ```
 
-預期 HTTP 200，客戶 Alice 的兩張保單只留下有效的 P001。接著可在[快速入門](docs/guides/quickstart.md)驗證呼叫次數、調整條件並產生部署檔。
+Expect HTTP 200 and the body above. The [CLI quickstart](docs/guides/quickstart.en.md#validate-and-test) also checks call counts and generates both targets.
 
-## 選擇使用方式
+## Where to go next
 
-| 需求 | 從這裡開始 |
+| Goal | Guide |
 |---|---|
-| 在畫布編輯 If / Else、Switch 和 Merge | [Editor 操作](docs/guides/editor.md) |
-| 在本機 Kong Manager 修改實例並測試流量 | [Docker 驗收環境](lab/oss/README.md) |
-| 在既有 Kong 安裝外掛 | [tar、LuaRocks 與 worker](docs/guides/installation.md) |
-| 建立固定版本映像或部署 Kubernetes | [OCI 組裝](kong/distribution/README.md) · [Helm](charts/boxer/README.md) |
-| 管理共用草稿、預覽與發布 | [管理 API](docs/architecture/management-api.md) |
+| Understand references, branches and merges | [Composition](docs/architecture/composition.en.md) |
+| Choose a runtime or deployment path | [Architecture](docs/architecture/overview.en.md) |
+| Install the Kong plugin and its jq worker | [Installation and recovery](docs/guides/installation.en.md) |
+| Review and publish a shared draft | [Management API](docs/architecture/management-api.en.md) |
 
-`boxer` 可獨立打包。相容的 Kong 節點可沿用原映像，需提供 Lua 模組、符合平台的 jq worker 與執行權限。只轉換 HTTP 本文可另外選用 `boxer-jq`。目前提供內部候選建置，尚未公開發行。
-
-[文件索引](docs/README.md) · [架構圖](docs/architecture/overview.md) · [名詞表](GLOSSARY.md) · [開發規範](AGENTS.md)
+**Release status** — Internal candidate builds are available from source. Public distribution is pending. See [scope and verification](docs/requirements/scope.en.md) for tested configurations and remaining work.

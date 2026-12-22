@@ -1,5 +1,7 @@
 # 流程目標能力
 
+[English](capabilities.en.md)
+
 使用 `boxer validate` 分別指定 `--target go` 與 `--target kong`。Mock 通過後仍需檢查目標是否能保留所有欄位。
 
 | 功能 | Go 服務 | Kong boxer |
@@ -10,6 +12,8 @@
 | 部署輸出 | Go 套件與 cmd/server | kong.yaml 與 dependencies.yaml |
 
 Kong aggregate 綁定 GET Route。proxy 使用 service_request，支援 GET、POST、PUT、PATCH、DELETE。圖內 call 與代理方法的限制不同。詳見[目標檢查](../../contracts/composition/konggen/capabilities.go)與[外掛設定](../../kong/plugins/boxer/README.md)。
+
+Kong 產生器另檢查 jq 程式長度（最多 4096 位元組）。response 若指定標頭，只接受 `Content-Type: application/json`。
 
 ## 靜態判定案例
 

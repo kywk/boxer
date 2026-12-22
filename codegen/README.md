@@ -1,6 +1,6 @@
 # Gateway IR 產碼工具
 
-只接受 [Gateway IR](../docs/architecture/gateway-ir.md)。使用 boxer/v1 YAML 時，請改用 [Boxer CLI](../docs/guides/quickstart.md)。
+本模組依 [go.mod](go.mod) 使用 Go 1.26.1。只接受 [Gateway IR](../docs/architecture/gateway-ir.md)。使用 boxer/v1 YAML 時，請改用 [Boxer CLI](../docs/guides/quickstart.md)。
 
 CLI 可將 Gateway IR 另存為受管草稿。CLI 與 HTTP service 也能產生獨立的 Go handler 或 Lua 模組，供整合測試。這些模板不含受管服務的授權、部署和完整執行預算。
 
@@ -72,7 +72,7 @@ Response:
 
 ### Demo Server
 
-IR interpreter 模式，讀取 IR JSON 直接啟動 HTTP server（用於 E2E 驗證）：
+在隔離副本的 `codegen/` 選一組範例執行。服務會佔用目前終端機，請另開終端機執行 curl。切換案例前按 Ctrl+C 停止前一個服務。
 
 ```bash
 # Condition 分支

@@ -11,7 +11,12 @@ contracts 定義 DSL、模擬及生成器。frontend 提供畫布與 Manager 入
 │   ├── tech-stack.md  # 技術堆疊與版本依據
 │   ├── tracking.md  # 文件維護與工作追蹤
 │   └── verification.md  # 驗證原則與結果判讀
+├── README.md  # 英文首頁
+├── README.zh-TW.md  # 繁體中文首頁
 ├── docs/
+│   ├── README.md  # 繁體中文索引
+│   ├── README.en.md  # 英文索引
+│   ├── images/  # 操作指南共用的介面截圖
 │   ├── architecture/  # 系統架構、契約與流程圖
 │   │   └── adr/  # 架構決策與適用範圍
 │   ├── composition/  # 程式引用的範例資源

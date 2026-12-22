@@ -1,5 +1,7 @@
 # Composition 流程契約
 
+[English](composition.en.md)
+
 ## 三份來源
 
 以 [composition.yaml](../composition/examples/composition.yaml) 定義 `apiVersion: boxer/v1`、`kind: Composition`、`metadata.name` 與 `spec`。`spec.endpoint` 指定方法及路徑，`spec.mode` 指定執行模式，`spec.nodes` 列出節點。`editor.positions` 只決定畫布座標。
@@ -19,6 +21,7 @@
 | branch | jq 必須產生布林值，選擇 then 或 else 的引用 |
 | switch | jq 產生單一字串、數值或布林值，轉成字串比對 cases，找不到鍵時使用 else |
 | merge | named 以 inputs 命名，object、array、byKey 取 branches，byKey 另指定 key |
+| service_request | proxy 模式可在轉送前準備請求本文，回應階段可讀取 `service_response.body` |
 | response | 指定回應狀態、標頭及本文來源 |
 
 數值精度或表示法可能影響跨引擎比對。識別碼及高精度數字請使用字串。完整組合見[條件分支與合併範例](../../contracts/composition/testdata/targets/flow-control.yaml)。請分別驗證 [Go 與 Kong 能力](../requirements/capabilities.md)，再依[快速入門](../guides/quickstart.md)產生目標檔案。

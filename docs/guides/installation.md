@@ -1,5 +1,7 @@
 # Boxer 安裝、發行與復原契約
 
+[English](installation.en.md)
+
 [系統規格](../requirements/scope.md) · [授權盤點](../research/dependencies.md)
 
 使用既有 Kong 時，先查相容矩陣，再安裝外掛與相符的本機執行元件。平台允許掛載檔案、啟動受限子程序且通過預檢時，可沿用原映像。需不可變映像的團隊可選預建映像，或以同一批套件製作企業衍生映像。這三條路都不要求從原始碼重新編譯 Kong。

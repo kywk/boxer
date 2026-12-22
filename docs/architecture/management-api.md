@@ -1,5 +1,7 @@
 # 受管實例與發布 API
 
+[English](management-api.en.md)
+
 平台在 PostgreSQL 的 `managed_targets`、`managed_revisions` 與 `managed_bindings` 登錄目標、來源版本及實例。目前每個工作區一個目標，僅開放已綁定的 aggregate 修改既有 jq 程式及回應狀態碼。瀏覽器不持有 Kong Admin token。
 
 由同源 `/api/v1/auth/login` 登入，使用 `GET /api/v2/workspaces` 選取工作區。使用 Cookie 時從 v2 GET 取得 `X-CSRF-Token`，寫入須同源並附該標頭。參閱[身分設定](../../server/auth.md)。

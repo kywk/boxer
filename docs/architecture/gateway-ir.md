@@ -9,7 +9,9 @@ Gateway IR（Intermediate Representation）是 frontend/src 與 codegen 使用�
 
 ## 頂層結構
 
-```json
+以下為欄位示意。可匯入的 JSON 見[完整範例](#完整範例)。畫布、[模擬器](../../frontend/src/composables/useIRExecutor.ts)與[獨立產碼模板](../../codegen/README.md)各有支援範圍。
+
+```text
 {
   "version": "1.0",
   "id": "string",
@@ -216,7 +218,7 @@ Gateway IR（Intermediate Representation）是 frontend/src 與 codegen 使用�
 
 | 欄位 | 型別 | 預設 | 說明 |
 |------|------|------|------|
-| `engine` | `"jsonata"` \| `"jmespath"` | `"jsonata"` | 表達式引擎 |
+| `engine` | `"jsonata"` \| `"jmespath"` | `"jsonata"` | 格式可記錄兩種引擎。畫布測試使用 JSONata，獨立模板拒絕 JMESPath |
 | `expression` | string | — | 轉換表達式，對 `ctx.vars` 求值 |
 
 ---
@@ -246,7 +248,7 @@ Gateway IR（Intermediate Representation）是 frontend/src 與 codegen 使用�
 - `race` — 第一個完成的分支即繼續
 - `allSettled` — 等全部分支結束（含失敗）
 
-Codegen 實作：Go 用 `errgroup`，Lua 用 `ngx.thread.spawn/wait`。
+模擬器針對每條分支執行第一個節點後尋找 Join。獨立模板僅支援單層 `all`，各分支一次 HTTP 呼叫後接同一個 Join。
 
 ---
 
@@ -280,7 +282,7 @@ Codegen 實作：Go 用 `errgroup`，Lua 用 `ngx.thread.spawn/wait`。
 
 ### sub-flow
 
-引用另一個流程，codegen 時 inline 展開為單一流程。
+引用另一個流程。畫布直接測試時只產生預留值，獨立產碼會拒絕尚未展開的子流程。
 
 ```json
 {
@@ -299,14 +301,14 @@ Codegen 實作：Go 用 `errgroup`，Lua 用 `ngx.thread.spawn/wait`。
 | `flowId` | string | 被引用的 GatewayIR ID |
 | `inputMap` | Record\<string, string\> | 參數映射：sub-flow 的 param → 當前 ctx 的值 |
 
-展開規則：
+[獨立展開工具](../../frontend/src/composables/useSubFlowExpander.ts)的處理規則如下。
 - Node ID 加 prefix（`{subFlowNodeId}__{originalId}`）避免衝突
 - outputVar 加 namespace
 - inputMap 替換 `${ctx.params.xxx}` 插值
 - sub-flow 的 response 節點替換為 transform（寫入 outputVar）
 - 循環引用偵測（visited set）
 - 展開深度限制：5 層
-- resolve 順序：API → localStorage 草稿
+- LocalStorageResolver 先查記憶體快取，再查 localStorage 的 `flow-draft:<flowId>`
 
 ---
 
