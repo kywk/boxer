@@ -10,6 +10,8 @@ sh install.sh "${GUI:?}" "${NEW_GUI:?}" "${EDITOR_DIST:?}" --managed default w1 
 
 部署新 GUI 後，從 Plugins 或 Route 進入 Boxer 詳情或編輯頁，按「全頁開啟 Boxer 受管編輯器」。Manager 透過既有 K_CONFIG 讀取已儲存的 Route 綁定，忽略未送出的表單。Editor 以 `?mode=managed&from=manager&workspaceId=…&targetId=…&instanceId=…&routeId=…` 重新驗證身分、實例與能力。受管入口不接收 iframe 訊息，v2 拒絕時不回退到 demo PATCH。Editor 在新分頁開啟。確認作業已達 ACTIVE 後，按「關閉並返回原實例」。Manager 原頁重新取得焦點時會重讀綁定。
 
+宿主腳本的文字放在 `i18n.js`，install.sh 會與 protocol.js、graph.js 一起複製。按鈕、狀態列與錯誤訊息依 Manager 來源的 localStorage `boxer:locale` 決定語言，未設定時依瀏覽器語言，無法對應則用英文。在同源 Editor 切換語言後，重新整理 Manager 頁面即可套用。
+
 以 Node 22.18 以上執行 `node managed-check.mjs` 驗證延遲回應、新分頁返回與 v2 草稿隔離。各 GUI build 仍須依 [V10](../../docs/requirements/validation.md) 實機驗收。
 
 ## 本機驗收宿主（未指定 --managed）

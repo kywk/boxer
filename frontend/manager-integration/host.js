@@ -1,4 +1,5 @@
 import { aggregate, checkNodes, accepts, channel, endpoint, read, save, target } from './protocol.js'
+import { t } from './i18n.js'
 
 const assets = new URL('.', import.meta.url)
 const oss = new URL(import.meta.url).search === '?oss'
@@ -44,25 +45,25 @@ function sync() {
 
   async function refresh(expand) {
     open.disabled = true
-    status.textContent = 'Boxer · 正在核對實例…'
+    status.textContent = t('host.checking')
     try {
       const snapshot = await read(api(), context, timeout(), authorized())
       if (!active()) return
       const changed = baseline && (snapshot.version !== baseline.version || snapshot.routeId !== baseline.routeId)
       baseline = snapshot
-      status.textContent = (changed ? '線上版本或綁定已變更，請重新確認。' : '') +
+      status.textContent = (changed ? t('host.changed') : '') +
         'Boxer · ' + snapshot.workspace + ' · Route ' + snapshot.routeId +
-        ' · ' + (snapshot.route ? snapshot.config.mode + ' · ' + (snapshot.writable ? '可預覽儲存' : '僅可匯出') :
-          snapshot.config.plan_hash.slice(0, 12) + ' · 缺少 YAML 來源，僅供檢視') +
-        (window.K_CONFIG.RBAC === 'off' ? '（Manager 未啟用 RBAC）' : '')
+        ' · ' + (snapshot.route ? snapshot.config.mode + ' · ' + (snapshot.writable ? t('host.writable') : t('host.exportOnly')) :
+          snapshot.config.plan_hash.slice(0, 12) + ' · ' + t('host.noSource')) +
+        (window.K_CONFIG.RBAC === 'off' ? t('host.rbacOff') : '')
       if (expand && !changed) show(snapshot)
     } catch (error) {
       if (!active()) return
       baseline = null
-      status.textContent = 'Boxer · ' + (error.constructor === Error ? error.message : '無法驗證設定或連線，請確認登入狀態與 API')
+      status.textContent = 'Boxer · ' + (error.constructor === Error ? error.message : t('host.verifyFailed'))
     } finally {
       open.disabled = false
-      open.textContent = baseline ? '全螢幕開啟 Editor' : '重新讀取'
+      open.textContent = baseline ? t('host.openEditor') : t('host.reload')
     }
   }
 
@@ -71,7 +72,7 @@ function sync() {
     dialog = modal
     modal.style.cssText = 'margin:0;border:0;padding:0;width:100%;height:100%;max-width:none;max-height:none;display:flex;flex-direction:column'
     const back = document.createElement('button')
-    back.textContent = '← 返回原實例'
+    back.textContent = t('host.back')
     back.style.cssText = 'padding:12px;cursor:pointer;align-self:start'
     back.onclick = close
     modal.oncancel = event => { event.preventDefault(); close() }
@@ -102,14 +103,13 @@ function sync() {
       if (data.type === 'draft' && typeof data.text === 'string') draft = {version:data.version, text:data.text}
       if (data.type !== 'save' || !snapshot.writable) return
       if (!authorized() || typeof data.text !== 'string' || draft?.version !== snapshot.version || draft.text !== data.text) {
-        send('failed', {message:'Manager 授權或草稿已變更，請重新開啟'})
+        send('failed', {message:t('host.authChanged')})
         return
       }
       saving = back.disabled = true
       try {
         const diff = checkNodes(data.nodes, aggregate(snapshot.config).nodes, snapshot.flowEditing)
-        if (!diff.length || !window.confirm('確認更新 Boxer 實例 ' + snapshot.instanceId +
-            ' 的節點設定？\n' + JSON.stringify(diff,null,2))) {
+        if (!diff.length || !window.confirm(t('host.confirmSave', {id:snapshot.instanceId, diff:JSON.stringify(diff,null,2)}))) {
           send('cancel')
           return
         }
@@ -119,11 +119,11 @@ function sync() {
         baseline = snapshot
         draft = {version:snapshot.version, text:data.text}
         if (active()) {
-          status.textContent = 'Boxer · 已重讀核對 ' + snapshot.instanceId
+          status.textContent = t('host.saved', {id:snapshot.instanceId})
           send('saved', {draft:data.text})
         }
       } catch (error) {
-        if (active()) send('failed', {message:error.constructor === Error ? error.message : '無法確認儲存結果，請返回重讀'})
+        if (active()) send('failed', {message:error.constructor === Error ? error.message : t('host.saveUnknown')})
       } finally {
         saving = back.disabled = false
       }

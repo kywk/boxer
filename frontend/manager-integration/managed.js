@@ -1,4 +1,5 @@
 import { endpoint, readBinding, target } from './protocol.js'
+import { t } from './i18n.js'
 
 export function mount(script) {
   const [edition, workspace, workspaceId, targetId] = script.search.slice(1).split(',')
@@ -23,7 +24,7 @@ export function mount(script) {
     let controller
     const retry = document.createElement('button')
     retry.type = 'button'
-    retry.textContent = '無法核對實例，按此重試'
+    retry.textContent = t('managed.retry')
     const link = document.createElement('a')
     link.target = '_blank'
     link.rel = 'noopener noreferrer'
@@ -49,7 +50,7 @@ export function mount(script) {
         const { p } = await readBinding(api, context, AbortSignal.any([signal, AbortSignal.timeout(15000)]))
         if (!active()) return
         link.href = destination(context.instanceId, p.route.id).href
-        link.textContent = '全頁開啟 Boxer 受管編輯器'
+        link.textContent = t('managed.open')
         link.onclick = event => {
           if (!active()) event.preventDefault()
         }

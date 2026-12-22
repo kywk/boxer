@@ -1,5 +1,25 @@
 import assert from 'node:assert/strict'
-import { accepts, channel, target, read } from './protocol.js'
+import { accepts, channel, target, read, checkNodes } from './protocol.js'
+import { messages, pinLocale, resolveLocale, t } from './i18n.js'
+
+const placeholders = text => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort().join()
+for (const [id, catalog] of Object.entries(messages)) {
+  assert.deepEqual(Object.keys(catalog).sort(), Object.keys(messages.en).sort(), id)
+  for (const [key, text] of Object.entries(catalog)) {
+    assert.ok(text.trim(), id + ' ' + key)
+    assert.equal(placeholders(text), placeholders(messages.en[key]), id + ' ' + key)
+  }
+}
+assert.equal(resolveLocale(['fr', 'zh-HK']), 'zh-TW')
+assert.equal(resolveLocale(['zh-Hans-TW']), 'zh-CN')
+assert.equal(resolveLocale([null, 'de']), 'en')
+pinLocale('en')
+assert.throws(() => checkNodes(null, []), /^Error: The number of nodes changed$/)
+assert.equal(t('protocol.readFailed', {status:500}), 'Failed to read the instance (500)')
+pinLocale('zh-CN')
+assert.throws(() => checkNodes(null, []), /节点数量已更改/)
+// Later assertions match Traditional Chinese messages.
+pinLocale('zh-TW')
 const instanceId = 'a04296b1-b548-4854-8550-30c3317c3f07'
 const routeId = 'd04296b1-b548-4854-8550-30c3317c3f07'
 const origin = 'https://manager.example'
@@ -33,4 +53,4 @@ for (const bad of [{id:routeId},{name:'other'},{route:{id:instanceId}},{config:{
   await assert.rejects(read(path,context))
 }
 for (status of [401,403]) await assert.rejects(read(path,context), /權限/)
-console.log('PASS routing, origin, peer, instance, binding, hash, read-only, 401/403')
+console.log('PASS locale catalogs, routing, origin, peer, instance, binding, hash, read-only, 401/403')

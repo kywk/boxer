@@ -3,6 +3,10 @@ import {readFileSync} from 'node:fs'
 import {parse,stringify} from 'yaml'
 import {composition, changes} from './aggregate.ts'
 import {read,save} from '../../manager-integration/protocol.js'
+import {locale} from '../i18n/index.ts'
+
+// Assertions below match Traditional Chinese messages from both catalogs.
+locale.value = 'zh-TW'
 
 const template = parse(readFileSync(new URL('../../../lab/b2/gateway/kong.yaml',import.meta.url),'utf8')).routes[0]
 const {plugins,...route} = template

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 const id = 'a04296b1-b548-4854-8550-30c3317c3f07'
 const path = '/default/plugins/boxer/' + id + '/update'
-const files = new Map(['host.js','graph.js','protocol.js','preview/index.html','preview/preview.js'].map(file =>
+const files = new Map(['host.js','graph.js','protocol.js','i18n.js','preview/index.html','preview/preview.js'].map(file =>
   ['/bundle/'+file.replace('preview/','editor/'),new URL(file,import.meta.url)]))
 let reads = 0
 const server = createServer(async (req,res) => {
@@ -27,6 +27,7 @@ const server = createServer(async (req,res) => {
   if (url !== path) return res.writeHead(404).end()
   res.setHeader('Content-Type','text/html')
   res.end(`<!doctype html><meta charset=utf-8><body><script>
+  localStorage.setItem('boxer:locale','zh-TW')
   window.K_CONFIG={ADMIN_API_URL:location.origin}
   let step=0
   setInterval(()=>{

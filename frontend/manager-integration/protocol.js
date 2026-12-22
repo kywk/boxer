@@ -1,4 +1,5 @@
 import {checkJq, validateGraph} from './graph.js'
+import { t } from './i18n.js'
 export const channel = 'boxer.manager.v1'
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 
@@ -28,19 +29,19 @@ export function endpoint(k, location, context, oss = false) {
   const address = k.ADMIN_API_URL || location.hostname + ':' + port
   const api = new URL(/^https?:\/\//.test(address) ? address : location.protocol + '//' + address)
   if (api.protocol !== location.protocol || api.username || api.password || api.search || api.hash)
-    throw Error('不支援此 Admin API 位址')
+    throw Error(t('protocol.adminApi'))
   api.pathname = api.pathname.replace(/\/$/, '') + (oss ? '' : '/' + context.workspace) + '/plugins/' + context.instanceId
   return api
 }
 
 export async function readBinding(api, context, signal) {
   const res = await fetch(api, { credentials: 'include', redirect: 'error', cache: 'no-store', signal })
-  if (res.status === 401 || res.status === 403) throw Error('未登入或沒有讀取此實例的權限')
-  if (res.status !== 200) throw Error('讀取實例失敗' + ' (' + res.status + ')')
+  if (res.status === 401 || res.status === 403) throw Error(t('protocol.denied'))
+  if (res.status !== 200) throw Error(t('protocol.readFailed', {status:res.status}))
   const p = await res.json()
   if (p.name !== 'boxer' || p.id !== context.instanceId || !uuid.test(p.route?.id) ||
       (context.routeId && p.route.id !== context.routeId) || p.service || p.consumer || p.consumer_group ||
-      !Number.isSafeInteger(p.updated_at)) throw Error('實例、綁定或設定格式不符')
+      !Number.isSafeInteger(p.updated_at)) throw Error(t('protocol.badInstance'))
   return { res, p }
 }
 
@@ -51,9 +52,9 @@ export async function read(api, context, signal, authorized = false) {
     const routeURL = new URL(api)
     routeURL.pathname = routeURL.pathname.replace(/plugins\/[^/]+$/, 'routes/' + p.route.id)
     const response = await fetch(routeURL, { credentials:'include', redirect:'error', cache:'no-store', signal })
-    if (response.status !== 200) throw Error('無法核對 Route 或沒有讀取權限')
+    if (response.status !== 200) throw Error(t('protocol.routeRead'))
     const route = await response.json()
-    if (route.id !== p.route.id) throw Error('Route 綁定不符')
+    if (route.id !== p.route.id) throw Error(t('protocol.routeMismatch'))
     const etag = res.headers.get('ETag')
     let verified = false
     try {
@@ -67,15 +68,15 @@ export async function read(api, context, signal, authorized = false) {
       source:null, writable, flowEditing:writable && res.headers.get('Boxer-Flow') === 'v1', plugin:p }
   }
   if (['mode','path','services','nodes','method','upstream','timeoutMs','maxCalls','maxConcurrent'].some(key => p.config?.[key] != null) ||
-      typeof plan !== 'string' || typeof plan_hash !== 'string' || !/^[a-f0-9]{64}$/.test(plan_hash)) throw Error('執行計畫格式不符')
+      typeof plan !== 'string' || typeof plan_hash !== 'string' || !/^[a-f0-9]{64}$/.test(plan_hash)) throw Error(t('protocol.planFormat'))
   const hash = await digest(plan)
-  if (hash !== plan_hash || JSON.parse(plan)?.planVersion !== 1) throw Error('執行計畫版本或雜湊不符')
+  if (hash !== plan_hash || JSON.parse(plan)?.planVersion !== 1) throw Error(t('protocol.planHash'))
   return { ...context, routeId: p.route.id, version: p.updated_at + '/' + hash,
     config: { plan, plan_hash }, source: null, writable: false }
 }
 
 async function digest(text) {
-  if (!globalThis.crypto?.subtle) throw Error('驗證設定需要 HTTPS 或 localhost')
+  if (!globalThis.crypto?.subtle) throw Error(t('protocol.https'))
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
 }
@@ -99,15 +100,15 @@ export function aggregate(config) {
 }
 
 export async function save(api, baseline, nodes, signal, authorized = () => true) {
-  if (!baseline.writable || !baseline.route || !baseline.plugin || !Array.isArray(nodes)) throw Error('此實例僅供匯出')
+  if (!baseline.writable || !baseline.route || !baseline.plugin || !Array.isArray(nodes)) throw Error(t('protocol.exportOnly'))
   const {workspace, instanceId, routeId} = baseline
   const context = {workspace, instanceId, routeId}
   nodes = structuredClone(nodes)
   const current = await read(api, context, signal, true)
-  if (!current.writable || current.version !== baseline.version) throw Error('版本衝突，請返回並重新開啟')
+  if (!current.writable || current.version !== baseline.version) throw Error(t('protocol.conflict'))
   const config = aggregate(current.config)
-  if (!checkNodes(nodes, config.nodes, baseline.flowEditing && current.flowEditing).length) throw Error('沒有差異')
-  if (!authorized()) throw Error('授權或實例已變更')
+  if (!checkNodes(nodes, config.nodes, baseline.flowEditing && current.flowEditing).length) throw Error(t('protocol.noDiff'))
+  if (!authorized()) throw Error(t('protocol.authChanged'))
   config.nodes = nodes
   validateGraph(config, current.route)
   const res = await fetch(api, {
@@ -115,15 +116,15 @@ export async function save(api, baseline, nodes, signal, authorized = () => true
     headers:{'Content-Type':'application/json', 'If-Match':current.etag},
     body:JSON.stringify({config}),
   })
-  if ([409,412,428].includes(res.status)) throw Error('版本衝突，請返回並重新開啟')
-  if ([401,403].includes(res.status)) throw Error('沒有儲存權限')
-  if (![200,204].includes(res.status)) throw Error('API 拒絕儲存，請匯出草稿 (' + res.status + ')')
+  if ([409,412,428].includes(res.status)) throw Error(t('protocol.conflict'))
+  if ([401,403].includes(res.status)) throw Error(t('protocol.noSavePermission'))
+  if (![200,204].includes(res.status)) throw Error(t('protocol.rejected', {status:res.status}))
   const after = await read(api, context, signal, true)
   const other = ({config, updated_at, ...rest}) => rest
   if (canonical(after.route) !== canonical(current.route) ||
       canonical(other(after.plugin)) !== canonical(other(current.plugin)) ||
       canonical(aggregate(after.config)) !== canonical(config))
-    throw Error('儲存後重讀不符，請返回核對，勿重送')
+    throw Error(t('protocol.rereadMismatch'))
   return after
 }
 
@@ -139,7 +140,7 @@ function checkFlow(nodes, original) {
     return copy
   })
   if (!Array.isArray(nodes) || canonical(fixed(nodes)) !== canonical(fixed(original)))
-    throw Error('僅能回寫流程控制、資料對應、jq 與回應狀態碼')
+    throw Error(t('protocol.flowOnly'))
   const old = new Map(original.map(n => [n.id,n]))
   const diff = []
   for (const node of nodes) {
@@ -159,17 +160,17 @@ export function checkNodes(nodes, original, flowEditing = false) {
   if (flowEditing) return checkFlow(nodes, original)
   const expected = structuredClone(original)
   const diff = []
-  if (!Array.isArray(nodes) || nodes.length !== expected.length) throw Error('節點數量已變更')
+  if (!Array.isArray(nodes) || nodes.length !== expected.length) throw Error(t('protocol.nodeCount'))
   expected.forEach((node,i) => {
     const key = node.type === 'jq' ? 'jq' : node.type === 'response' ? 'status' : null
     if (!key) return
     const before = node[key], after = nodes[i][key]
     if (before === after) return
     if (key === 'jq') checkJq(after)
-    else if (!Number.isInteger(after) || after < 200 || after > 599) throw Error('請核對狀態碼')
+    else if (!Number.isInteger(after) || after < 200 || after > 599) throw Error(t('protocol.status'))
     node[key] = after
     diff.push({field:node.id+'.'+key,before,after})
   })
-  if (canonical(nodes) !== canonical(expected)) throw Error('僅能回寫既有 jq 與回應狀態碼')
+  if (canonical(nodes) !== canonical(expected)) throw Error(t('protocol.jqOnly'))
   return diff
 }

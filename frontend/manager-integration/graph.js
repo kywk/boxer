@@ -1,6 +1,7 @@
 // Shared by the standalone Manager host and the bundled editor.
+import { t } from './i18n.js'
 function requireValid(ok) {
-  if (!ok) throw Error('無法核對 Kong 圖或 Route')
+  if (!ok) throw Error(t('graph.mismatch'))
 }
 const identifier = value => typeof value === 'string' && /^[A-Za-z]\w*$/.test(value)
 const record = value => value && typeof value === 'object' && !Array.isArray(value)

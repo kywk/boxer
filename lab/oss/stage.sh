@@ -15,7 +15,7 @@ fi
 build=$(mktemp -d "$PWD/image.XXXXXX")
 mkdir -p "$build/manager/oss"
 integration="$src/frontend/manager-integration"
-cp "$integration/protocol.js" "$integration/graph.js" "$build/manager/"
+cp "$integration/protocol.js" "$integration/graph.js" "$integration/i18n.js" "$build/manager/"
 cp "$integration/oss/server.mjs" "$build/manager/oss/"
 cp -R "$src/kong/plugins/boxer" "$build/"
 cp "$src/lab/oss/Dockerfile" "$src/lab/oss/check-jq" "$build/"

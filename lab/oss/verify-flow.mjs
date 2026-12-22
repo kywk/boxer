@@ -4,6 +4,10 @@ import {execFileSync} from 'node:child_process'
 import {setTimeout as wait} from 'node:timers/promises'
 import {composition, changes} from '../../frontend/b1/manager/aggregate.ts'
 import {aggregate,read,save} from '../../frontend/manager-integration/protocol.js'
+import {locale} from '../../frontend/b1/i18n/index.ts'
+
+// Assertions match Traditional Chinese messages.
+locale.value = 'zh-TW'
 
 const origin = 'http://127.0.0.1:39102'
 const instanceId = '892c86f5-fef1-45fe-acf4-5ffb1db7f0d5'

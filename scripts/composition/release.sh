@@ -218,7 +218,8 @@ package_ui() {
   ui="$stage/frontend/b1"
   shared="$stage/frontend/manager-integration"
   mkdir -p "$ui" "$shared"
-  cp "$repo/frontend/manager-integration/protocol.js" "$repo/frontend/manager-integration/graph.js" "$shared/"
+  cp "$repo/frontend/manager-integration/protocol.js" "$repo/frontend/manager-integration/graph.js" \
+    "$repo/frontend/manager-integration/i18n.js" "$shared/"
   tar -C "$project" --exclude='node_modules' --exclude='dist' --exclude='.git' \
     --exclude='public/engine' --exclude='.env*' --exclude='.npmrc' --exclude='.DS_Store' -cf "$stage/ui-source.tar" .
   tar -xf "$stage/ui-source.tar" -C "$ui"

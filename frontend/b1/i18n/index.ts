@@ -1,4 +1,5 @@
-import { shallowRef, watchEffect } from 'vue'
+import { shallowRef, watch, watchEffect } from 'vue'
+import { pinLocale, resolveLocale, storageKey } from '../../manager-integration/i18n.js'
 import en from './en.ts'
 import zhTW from './zh-TW.ts'
 import zhCN from './zh-CN.ts'
@@ -13,21 +14,8 @@ export const locales = [
 export type Locale = typeof locales[number]['id']
 export const catalogs: Record<Locale, Catalog> = { en, 'zh-TW': zhTW, 'zh-CN': zhCN }
 
-const storageKey = 'boxer:locale'
-
-/** Maps BCP 47 tags in preference order to a supported locale. Unknown tags fall back to English. */
-export function resolveLocale(tags: readonly (string | null | undefined)[]): Locale {
-  for (const raw of tags) {
-    const tag = raw?.trim().toLowerCase()
-    if (!tag) continue
-    if (tag === 'en' || tag.startsWith('en-')) return 'en'
-    if (tag === 'zh' || tag.startsWith('zh-')) {
-      if (/^zh-hans\b/.test(tag)) return 'zh-CN'
-      return /^zh-(hant|tw|hk|mo)\b/.test(tag) ? 'zh-TW' : 'zh-CN'
-    }
-  }
-  return 'en'
-}
+// The Manager integration owns the matching rules so host scripts and the editor agree.
+export { resolveLocale }
 
 function stored() {
   try { return globalThis.localStorage?.getItem(storageKey) } catch { return null }
@@ -35,11 +23,13 @@ function stored() {
 
 function detect(): Locale {
   const query = globalThis.location ? new URLSearchParams(globalThis.location.search).get('lang') : null
-  return resolveLocale([query, stored(), ...(globalThis.navigator?.languages ?? [])])
+  return resolveLocale([query, stored(), ...(globalThis.navigator?.languages ?? [])]) as Locale
 }
 
 /** Reading this ref inside t() makes templates and computed values follow locale changes. */
 export const locale = shallowRef<Locale>(detect())
+// Messages thrown by the shared protocol follow the editor's choice, including ?lang=.
+watch(locale, pinLocale, { immediate: true, flush: 'sync' })
 
 export function setLocale(next: Locale) {
   if (!Object.hasOwn(catalogs, next)) return

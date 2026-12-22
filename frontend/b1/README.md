@@ -4,7 +4,7 @@
 
 ## 介面語系
 
-介面文字集中在 `i18n/`。`en.ts` 是來源字典，`zh-TW.ts` 與 `zh-CN.ts` 須有相同的鍵與 `{name}` 占位符，`check.mjs` 會檢查。元件與模組以 `t('鍵', 參數)` 取字串，切換語系時畫面與 computed 會一起更新。已顯示的錯誤訊息維持產生當下的語言。語系依序取自網址 `?lang=`、localStorage `boxer:locale`、瀏覽器語言，最後用英文。
+介面文字集中在 `i18n/`。`en.ts` 是來源字典，`zh-TW.ts` 與 `zh-CN.ts` 須有相同的鍵與 `{name}` 占位符，`check.mjs` 會檢查。元件與模組以 `t('鍵', 參數)` 取字串，切換語系時畫面與 computed 會一起更新。已顯示的錯誤訊息維持產生當下的語言。語系依序取自網址 `?lang=`、localStorage `boxer:locale`、瀏覽器語言，最後用英文。判斷規則由 `../manager-integration/i18n.js` 提供，Editor 選定的語系也會套用到共用 protocol 的錯誤訊息。
 
 ## 獨立離線 Editor
 
