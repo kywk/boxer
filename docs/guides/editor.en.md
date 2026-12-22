@@ -47,11 +47,11 @@ Use **＋ Flow control** to add If / Else, Switch or Merge. Connect the selected
 
 ## Interface language
 
-The editor, managed editor and workbench support English, Traditional Chinese and Simplified Chinese. Pick a language from the selector at the top right. The browser remembers the choice for that origin. You can also add `?lang=en`, `?lang=zh-TW` or `?lang=zh-CN` to the URL. Without either, the editor follows the browser language and falls back to English. The editor inside Kong Manager has no selector and follows the same rules. The Boxer button and status line that Manager injects remain in Traditional Chinese.
+The editor, managed editor and workbench support English, Traditional Chinese and Simplified Chinese. Pick a language from the selector at the top right. The browser remembers the choice for that origin. You can also add `?lang=en`, `?lang=zh-TW` or `?lang=zh-CN` to the URL. Without either, the editor follows the browser language and falls back to English. The editor inside Kong Manager and the Boxer button and status line that Manager injects have no selector. They use the choice stored for the Manager origin, then the browser language.
 
 ## Other entry points
 
-- In the [local OSS lab](../../lab/oss/README.md) (Chinese), open the customer-overview plugin from Manager, then **全螢幕開啟 Editor**. Change `result` from 200 to 201, preview the diff, confirm the instance save and query C001 on the demo page. Restore 200 afterward. This changes lab traffic. Avoid the native Manager Save button.
+- In the [local OSS lab](../../lab/oss/README.md) (Chinese), open the customer-overview plugin from Manager, then **Open Editor full screen**. Change `result` from 200 to 201, preview the diff, confirm the instance save and query C001 on the demo page. Restore 200 afterward. This changes lab traffic. Avoid the native Manager Save button.
 - The [managed editor](../architecture/management-api.en.md) opens in a new tab. It supports existing jq programs and response status codes on registered aggregates. Saving a draft and deploying are separate actions.
 - For Gateway IR v1.0 JSON, use the [separate prototype](../../frontend/README.md) (Chinese). Its **Import IR** dialog takes JSON.
 
